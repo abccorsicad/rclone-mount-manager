@@ -1,0 +1,15 @@
+# Artefatti di build
+*.exe
+*.dll
+*.pdb
+obj/
+bin/
+
+# File generati a runtime (config personale dell'utente, non del repository)
+# NB: links.json NON e' qui apposta: e' un default di partenza spedito col
+# progetto (come i file lang-*.json), non uno stato locale dell'utente.
+settings.json
+mounts.json
+presets.json
+rclone-mount-manager.conf
+rclone/

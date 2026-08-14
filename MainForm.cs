@@ -1,0 +1,741 @@
+// Rclone Mount Manager
+// Copyright (C) 2026 Matteo Trasi - ABC Corsi - https://www.corsi-cad.it
+// Licensed under the GNU General Public License v3.0 (see LICENSE.txt)
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace RcloneMountManager
+{
+    public class MainForm : Form
+    {
+        private readonly Settings _settings;
+        private readonly ListView _list = new ListView
+        {
+            View = View.Details,
+            FullRowSelect = true,
+            Dock = DockStyle.Fill,
+            MultiSelect = false,
+        };
+
+        // Processi rclone mount rilevati REALMENTE in esecuzione (via WMI), rilevati
+        // ad ogni aggiornamento dell'elenco: cosi' lo stato riflette la realta' anche
+        // per mount avviati da un'istanza precedente del programma o da uno script.
+        private readonly Dictionary<string, int> _runningProcesses =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        private const int MountTimeoutSeconds = 20;
+
+        private List<MountViewModel> _current = new List<MountViewModel>();
+
+        private readonly Button _btnMount = new Button();
+        private readonly Button _btnUnmount = new Button();
+        private readonly Button _btnEdit = new Button();
+        private readonly Button _btnDelete = new Button();
+        private readonly Button _btnNew = new Button();
+        private readonly Button _btnOpenPath = new Button();
+
+        public MainForm(Settings settings)
+        {
+            AppIcon.Apply(this);
+            _settings = settings;
+            RcloneConfig.ConfigPath = _settings.ResolvedRcloneConfigPath();
+
+            Text = Lang.Get("mainform.title");
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(820, 440);
+            Font = new Font("Segoe UI", 9f);
+
+            BuildMenu();
+            BuildList();
+            BuildButtons();
+
+            Load += (s, e) => { OfferConfigBootstrap(); CheckDependenciesAtStartup(); RefreshList(); };
+            _list.SelectedIndexChanged += (s, e) => UpdateButtonState();
+            _list.DoubleClick += (s, e) => { if (_btnMount.Enabled) MountSelected(); };
+        }
+
+        // ---------------------------------------------------------------
+        // Layout
+        // ---------------------------------------------------------------
+
+        private void BuildMenu()
+        {
+            var menu = new MenuStrip();
+            var mFile = new ToolStripMenuItem(Lang.Get("mainform.menu.file"));
+            var mImport = new ToolStripMenuItem(Lang.Get("mainform.menu.import"));
+            var mExport = new ToolStripMenuItem(Lang.Get("mainform.menu.export"));
+            var mSettings = new ToolStripMenuItem(Lang.Get("mainform.menu.rclonepath"));
+            var mDependencies = new ToolStripMenuItem(Lang.Get("mainform.menu.dependencies"));
+            var mExit = new ToolStripMenuItem(Lang.Get("mainform.menu.exit"));
+            var mAbout = new ToolStripMenuItem(Lang.Get("mainform.menu.about"));
+            var mLanguage = new ToolStripMenuItem(Lang.Get("mainform.menu.language"));
+            BuildLanguageMenu(mLanguage);
+
+            mImport.Click += (s, e) => ImportConfig();
+            mExport.Click += (s, e) => ExportConfig();
+            mSettings.Click += (s, e) => ChangeRclonePath();
+            mDependencies.Click += (s, e) => CheckDependencies(true);
+            mExit.Click += (s, e) => Close();
+            mAbout.Click += (s, e) => { using (var dlg = new AboutForm()) dlg.ShowDialog(this); };
+
+            mFile.DropDownItems.Add(mImport);
+            mFile.DropDownItems.Add(mExport);
+            mFile.DropDownItems.Add(new ToolStripSeparator());
+            mFile.DropDownItems.Add(mSettings);
+            mFile.DropDownItems.Add(mDependencies);
+            mFile.DropDownItems.Add(new ToolStripSeparator());
+            mFile.DropDownItems.Add(mExit);
+
+            menu.Items.Add(mFile);
+            menu.Items.Add(mLanguage);
+            menu.Items.Add(mAbout);
+            MainMenuStrip = menu;
+            Controls.Add(menu);
+        }
+
+        /// <summary>
+        /// Elenca i file lang-*.json trovati nella cartella del programma come
+        /// voci del menu Lingua, con quella attiva selezionata (spunta). Alla
+        /// scelta di una lingua diversa, il programma si riavvia per applicarla.
+        /// </summary>
+        private void BuildLanguageMenu(ToolStripMenuItem mLanguage)
+        {
+            var languages = LanguageFiles.Discover(AppDomain.CurrentDomain.BaseDirectory);
+            foreach (var lang in languages)
+            {
+                var item = new ToolStripMenuItem(lang.DisplayName) { Checked = lang.Code == _settings.LanguageCode };
+                string code = lang.Code; // cattura locale per la closure
+                item.Click += (s, e) => SwitchLanguage(code);
+                mLanguage.DropDownItems.Add(item);
+            }
+        }
+
+        private void SwitchLanguage(string code)
+        {
+            if (code == _settings.LanguageCode) return;
+
+            _settings.LanguageCode = code;
+            _settings.Save();
+
+            MessageBox.Show(this, Lang.Get("language.restart.message"), Lang.Get("language.restart.title"),
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            Process.Start(new ProcessStartInfo { FileName = Application.ExecutablePath, UseShellExecute = true });
+            Application.Exit();
+        }
+
+        private void BuildList()
+        {
+            _list.Columns.Add(Lang.Get("mainform.column.name"), 180);
+            _list.Columns.Add(Lang.Get("mainform.column.remote"), 130);
+            _list.Columns.Add(Lang.Get("mainform.column.type"), 90);
+            _list.Columns.Add(Lang.Get("mainform.column.mountpoint"), 150);
+            _list.Columns.Add(Lang.Get("mainform.column.status"), 90);
+            _list.Columns.Add(Lang.Get("mainform.column.running"), 100);
+
+            var listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 34, 10, 10) };
+            listPanel.Controls.Add(_list);
+            Controls.Add(listPanel);
+            listPanel.BringToFront();
+        }
+
+        private void BuildButtons()
+        {
+            var panel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 46,
+                Padding = new Padding(10),
+                FlowDirection = FlowDirection.LeftToRight,
+            };
+
+            _btnNew.Text = Lang.Get("mainform.button.new");
+            _btnMount.Text = Lang.Get("mainform.button.mount");
+            _btnUnmount.Text = Lang.Get("mainform.button.unmount");
+            _btnEdit.Text = Lang.Get("mainform.button.edit");
+            _btnDelete.Text = Lang.Get("mainform.button.delete");
+            _btnOpenPath.Text = Lang.Get("mainform.button.openpath");
+
+            foreach (var b in new[] { _btnNew, _btnMount, _btnUnmount, _btnEdit, _btnDelete, _btnOpenPath })
+            {
+                b.Width = 110;
+                b.Height = 28;
+                panel.Controls.Add(b);
+            }
+            _btnNew.Click += (s, e) => CreateNew();
+            _btnMount.Click += (s, e) => MountSelected();
+            _btnUnmount.Click += (s, e) => UnmountSelected();
+            _btnEdit.Click += (s, e) => EditSelected();
+            _btnDelete.Click += (s, e) => DeleteSelected();
+            _btnOpenPath.Click += (s, e) => OpenSelectedPath();
+            Controls.Add(panel);
+        }
+
+        // ---------------------------------------------------------------
+        // Caricamento elenco
+        // ---------------------------------------------------------------
+
+        private void RefreshList()
+        {
+            try
+            {
+                _current = MountStore.GetAll(_settings.RcloneExePath, _settings.ResolvedMountsJsonPath());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.error.readremotes", ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                _current = new List<MountViewModel>();
+            }
+
+            DetectRunningProcesses();
+
+            _list.Items.Clear();
+            foreach (var m in _current)
+            {
+                bool running = _runningProcesses.ContainsKey(m.RemoteName);
+                string stato = m.Entry == null ? Lang.Get("mainform.status.unconfigured")
+                    : (m.Entry.Active ? Lang.Get("mainform.status.active") : Lang.Get("mainform.status.inactive"));
+                if (!m.RemoteExists) stato = Lang.Get("mainform.status.remotemissing");
+
+                string displayName = m.Entry != null ? m.Entry.DisplayName : m.RemoteName;
+                string mountPoint = m.Entry != null ? m.Entry.MountPoint : "-";
+
+                var item = new ListViewItem(new[]
+                {
+                    displayName,
+                    m.RemoteName,
+                    string.IsNullOrEmpty(m.RemoteType) ? "-" : m.RemoteType,
+                    mountPoint,
+                    stato,
+                    running ? Lang.Get("common.yes") : Lang.Get("common.no"),
+                });
+                item.Tag = m;
+                _list.Items.Add(item);
+            }
+            UpdateButtonState();
+        }
+
+        /// <summary>
+        /// Ricostruisce da zero l'elenco dei mount realmente in esecuzione,
+        /// interrogando i processi rclone.exe di sistema (non solo quelli
+        /// avviati da questa istanza del programma).
+        /// </summary>
+        private void DetectRunningProcesses()
+        {
+            _runningProcesses.Clear();
+            List<RcloneProcessInfo> processes;
+            try
+            {
+                string exeName = Path.GetFileName(_settings.RcloneExePath);
+                processes = ProcessDetector.FindProcesses(string.IsNullOrEmpty(exeName) ? "rclone.exe" : exeName);
+            }
+            catch
+            {
+                processes = new List<RcloneProcessInfo>(); // WMI non disponibile: l'elenco restera' vuoto, non blocchiamo la GUI
+            }
+
+            foreach (var m in _current)
+            {
+                if (m.Entry == null) continue;
+                int? pid = ProcessDetector.FindMatchingPid(processes, m.Entry);
+                if (pid.HasValue) _runningProcesses[m.RemoteName] = pid.Value;
+            }
+        }
+
+        private MountViewModel SelectedModel
+        {
+            get { return _list.SelectedItems.Count == 0 ? null : (MountViewModel)_list.SelectedItems[0].Tag; }
+        }
+
+        private void UpdateButtonState()
+        {
+            var m = SelectedModel;
+            bool running = m != null && _runningProcesses.ContainsKey(m.RemoteName);
+            bool configured = m != null && m.Entry != null;
+
+            _btnMount.Enabled = configured && !running;
+            _btnUnmount.Enabled = configured && running;
+            _btnEdit.Enabled = m != null && m.RemoteExists;
+            _btnDelete.Enabled = configured;
+            _btnOpenPath.Enabled = configured;
+        }
+
+        // ---------------------------------------------------------------
+        // Azioni
+        // ---------------------------------------------------------------
+
+        private void CreateNew()
+        {
+            List<RcloneRemote> remotes;
+            try { remotes = MountStore.GetRcloneRemotes(_settings.RcloneExePath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.error.readremotes", ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            var alreadyConfigured = new HashSet<string>(
+                _current.Where(m => m.Entry != null).Select(m => m.RemoteName), StringComparer.OrdinalIgnoreCase);
+            var available = remotes.Select(r => r.Name).Where(n => !alreadyConfigured.Contains(n));
+            var presets = PresetStore.LoadOrCreateDefaults(_settings.ResolvedPresetsJsonPath());
+
+            using (var dlg = new MountEditForm(null, available, _settings.RcloneExePath, presets, _settings.ResolvedPresetsJsonPath()))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result != null)
+                {
+                    MountStore.Save(_settings.ResolvedMountsJsonPath(), dlg.Result);
+                    RefreshList();
+                }
+            }
+        }
+
+        private void EditSelected()
+        {
+            var m = SelectedModel;
+            if (m == null) return;
+
+            var presets = PresetStore.LoadOrCreateDefaults(_settings.ResolvedPresetsJsonPath());
+
+            using (var dlg = new MountEditForm(m.Entry, new[] { m.RemoteName }, _settings.RcloneExePath, presets, _settings.ResolvedPresetsJsonPath()))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result != null)
+                {
+                    MountStore.Save(_settings.ResolvedMountsJsonPath(), dlg.Result);
+                    RefreshList();
+                }
+            }
+        }
+
+        private void DeleteSelected()
+        {
+            var m = SelectedModel;
+            if (m == null || m.Entry == null) return;
+
+            if (_runningProcesses.ContainsKey(m.RemoteName))
+            {
+                MessageBox.Show(this, Lang.Get("mainform.delete.mountactive"),
+                    Lang.Get("mainform.delete.mountactive.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var confirm = MessageBox.Show(this,
+                Lang.Get("mainform.delete.confirm", m.Entry.DisplayName ?? m.RemoteName),
+                Lang.Get("mainform.delete.confirm.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (confirm != DialogResult.Yes) return;
+
+            try
+            {
+                var result = RcloneConfig.RunHidden(_settings.RcloneExePath, "config delete " + m.RemoteName);
+                if (!result.Success)
+                {
+                    MessageBox.Show(this, Lang.Get("mainform.delete.rclonefailed", result.StdErr),
+                        Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return; // non tocchiamo mounts.json se rclone non e' stato ripulito
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.delete.rclonefailed", ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            MountStore.Delete(_settings.ResolvedMountsJsonPath(), m.RemoteName);
+            RefreshList();
+        }
+
+        private void OpenSelectedPath()
+        {
+            var m = SelectedModel;
+            if (m == null || m.Entry == null || string.IsNullOrEmpty(m.Entry.MountPoint)) return;
+
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = m.Entry.MountPoint, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.openpath.failed", m.Entry.MountPoint, ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void MountSelected()
+        {
+            var m = SelectedModel;
+            if (m == null || m.Entry == null) return;
+
+            if (!MountPointKind.IsDriveLetter(m.Entry.MountPoint) && !EnsureParentFolderExists(m.Entry.MountPoint))
+                return; // l'utente ha scelto Annulla, o la creazione della cartella e' fallita
+
+            string args = BuildMountArgs(m.Entry);
+            if (!string.IsNullOrEmpty(RcloneConfig.ConfigPath))
+                args = "--config " + RcloneConfig.QuoteArg(RcloneConfig.ConfigPath) + " " + args;
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = _settings.RcloneExePath,
+                Arguments = args,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+            };
+
+            Process proc;
+            try
+            {
+                proc = Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.mount.startfailed", ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            Cursor = Cursors.WaitCursor;
+            bool mounted = WaitForMountToAppear(m.Entry, proc, MountTimeoutSeconds);
+            Cursor = Cursors.Default;
+
+            string jsonPath = _settings.ResolvedMountsJsonPath();
+
+            if (mounted)
+            {
+                MountStore.SetActive(jsonPath, m.RemoteName, true);
+            }
+            else if (proc.HasExited)
+            {
+                string err = "";
+                try { err = proc.StandardError.ReadToEnd(); } catch { /* ignora: mostriamo comunque il codice di uscita */ }
+
+                MessageBox.Show(this,
+                    Lang.Get("mainform.mount.failed", m.RemoteName, proc.ExitCode,
+                        string.IsNullOrWhiteSpace(err) ? Lang.Get("mainform.mount.nodetails") : err),
+                    Lang.Get("mainform.mount.failed.title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MountStore.SetActive(jsonPath, m.RemoteName, false);
+            }
+            else
+            {
+                // Il processo rclone e' ancora vivo ma il mount non e' comparso su disco entro
+                // il timeout: non lo consideriamo piu' un semplice "forse e' lento", ma un vero
+                // fallimento da segnalare chiaramente (es. cartella di destinazione mancante).
+                // Non leggiamo stderr qui: il processo non e' terminato, quindi ReadToEnd()
+                // si bloccherebbe in attesa della sua chiusura.
+                MessageBox.Show(this,
+                    Lang.Get("mainform.mount.timeout", m.RemoteName, MountTimeoutSeconds),
+                    Lang.Get("mainform.mount.failed.title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MountStore.SetActive(jsonPath, m.RemoteName, false);
+            }
+
+            RefreshList();
+        }
+
+        /// <summary>
+        /// Per un mount su cartella NTFS, la cartella SUPERIORE al punto di mount
+        /// deve esistere gia' (WinFsp non la crea da solo). Se manca, chiede
+        /// all'utente cosa fare: Annulla (interrompe il mount), Crea (la crea e
+        /// prosegue), Ignora (prosegue comunque, a proprio rischio).
+        /// Ritorna false se il mount va interrotto.
+        /// </summary>
+        private bool EnsureParentFolderExists(string mountPoint)
+        {
+            string parent;
+            try { parent = Path.GetDirectoryName(mountPoint.TrimEnd(new[] { '\\' })); }
+            catch { return true; } // percorso non parsabile: lasciamo che sia rclone a segnalare l'errore
+
+            if (string.IsNullOrEmpty(parent) || Directory.Exists(parent)) return true;
+
+            using (var dlg = new CreateFolderPromptForm(Lang.Get("mount.createfolder.message", parent)))
+            {
+                dlg.ShowDialog(this);
+
+                if (dlg.Choice == CreateFolderChoice.Cancel) return false;
+
+                if (dlg.Choice == CreateFolderChoice.Create)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(parent);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, Lang.Get("mount.createfolder.failed", ex.Message),
+                            Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return false;
+                    }
+                }
+                // Ignora: si prosegue senza creare nulla, a rischio dell'utente.
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Attende fino a timeoutSeconds che il mount compaia davvero su disco,
+        /// interrompendo subito se il processo rclone termina da solo. Usa un
+        /// polling con Application.DoEvents() per non bloccare la GUI.
+        /// </summary>
+        private static bool WaitForMountToAppear(MountEntry entry, Process proc, int timeoutSeconds)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (proc.HasExited) return false;
+                if (MountPointDetector.IsMounted(entry)) return true;
+                Thread.Sleep(300);
+                Application.DoEvents();
+            }
+            return MountPointDetector.IsMounted(entry);
+        }
+
+        /// <summary>
+        /// Compone la riga di comando "mount" a partire dai parametri strutturati
+        /// dell'entry (preimpostazione/VFS/rete) piu' eventuali flag extra liberi.
+        /// </summary>
+        private static string BuildMountArgs(MountEntry e)
+        {
+            string cmd = "mount " + RcloneConfig.QuoteArg(e.RemoteName + ":") + " " + RcloneConfig.QuoteArg(e.MountPoint);
+
+            if (!string.IsNullOrEmpty(e.VfsCacheMode)) cmd += " --vfs-cache-mode " + e.VfsCacheMode;
+            if (!string.IsNullOrEmpty(e.BufferSize)) cmd += " --buffer-size " + e.BufferSize;
+            if (!string.IsNullOrEmpty(e.VfsReadChunkSize)) cmd += " --vfs-read-chunk-size " + e.VfsReadChunkSize;
+            if (!string.IsNullOrEmpty(e.VfsReadChunkSizeLimit)) cmd += " --vfs-read-chunk-size-limit " + e.VfsReadChunkSizeLimit;
+            if (!string.IsNullOrEmpty(e.VfsCacheMaxSize)) cmd += " --vfs-cache-max-size " + e.VfsCacheMaxSize;
+            if (!string.IsNullOrEmpty(e.VfsCacheMaxAge)) cmd += " --vfs-cache-max-age " + e.VfsCacheMaxAge;
+            if (e.NetworkMode && MountPointKind.IsDriveLetter(e.MountPoint)) cmd += " --network-mode";
+            if (!string.IsNullOrEmpty(e.ExtraArgs)) cmd += " " + e.ExtraArgs;
+
+            return cmd;
+        }
+
+        private void UnmountSelected()
+        {
+            var m = SelectedModel;
+            if (m == null) return;
+            if (!_runningProcesses.ContainsKey(m.RemoteName)) return;
+
+            int pid = _runningProcesses[m.RemoteName];
+            try
+            {
+                var proc = Process.GetProcessById(pid);
+                if (!proc.HasExited) proc.Kill();
+            }
+            catch (ArgumentException)
+            {
+                // Il processo non esiste piu': va bene, il risultato e' comunque "smontato".
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.unmount.failed", ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                MountStore.SetActive(_settings.ResolvedMountsJsonPath(), m.RemoteName, false);
+                RefreshList();
+            }
+        }
+
+        private void ExportConfig()
+        {
+            using (var pwdDlg = new PasswordPromptForm(
+                Lang.Get("mainform.export.title"), Lang.Get("mainform.export.message"), true))
+            {
+                if (pwdDlg.ShowDialog(this) != DialogResult.OK) return;
+
+                using (var fileDlg = new SaveFileDialog { Filter = Lang.Get("common.filter.zip"), FileName = "mounts-config.zip" })
+                {
+                    if (fileDlg.ShowDialog(this) != DialogResult.OK) return;
+                    try
+                    {
+                        FullConfigExport.ExportEncrypted(_settings.ResolvedMountsJsonPath(), RcloneConfig.ConfigPath,
+                            fileDlg.FileName, pwdDlg.Password);
+                        MessageBox.Show(this, Lang.Get("mainform.export.done"), Lang.Get("mainform.export.title"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, Lang.Get("mainform.export.failed", ex.Message),
+                            Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+        }
+
+        private void ImportConfig()
+        {
+            var warn = MessageBox.Show(this,
+                Lang.Get("mainform.import.confirm", RcloneConfig.ConfigPath),
+                Lang.Get("mainform.import.title"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+            if (warn != DialogResult.OK) return;
+
+            using (var fileDlg = new OpenFileDialog { Filter = Lang.Get("common.filter.zip") })
+            {
+                if (fileDlg.ShowDialog(this) != DialogResult.OK) return;
+
+                using (var pwdDlg = new PasswordPromptForm(
+                    Lang.Get("mainform.import.title"), Lang.Get("mainform.import.password.message"), false))
+                {
+                    if (pwdDlg.ShowDialog(this) != DialogResult.OK) return;
+
+                    try
+                    {
+                        bool hasConfig = FullConfigExport.ImportEncrypted(
+                            fileDlg.FileName, pwdDlg.Password, _settings.ResolvedMountsJsonPath(), RcloneConfig.ConfigPath);
+                        string msg = hasConfig ? Lang.Get("mainform.import.done") : Lang.Get("mainform.import.done.noconfig");
+                        MessageBox.Show(this, msg, Lang.Get("mainform.import.title"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        RefreshList();
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, Lang.Get("mainform.import.failed", ex.Message),
+                            Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+        }
+
+        private void ChangeRclonePath()
+        {
+            using (var dlg = new OpenFileDialog { Filter = Lang.Get("mainform.rclonepath.filter") })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                _settings.RcloneExePath = dlg.FileName;
+                _settings.Save();
+                RefreshList();
+            }
+        }
+
+        /// <summary>
+        /// Al primissimo avvio (file di config dedicato non ancora presente),
+        /// se esiste gia' un rclone.conf di sistema con dei remote, propone di
+        /// copiarlo come punto di partenza invece di ripartire da zero.
+        /// </summary>
+        private void OfferConfigBootstrap()
+        {
+            string dedicated = RcloneConfig.ConfigPath;
+            if (File.Exists(dedicated)) return;
+
+            string systemConfig = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "rclone", "rclone.conf");
+            if (!File.Exists(systemConfig)) return;
+
+            var choice = MessageBox.Show(this,
+                Lang.Get("mainform.bootstrap.message", systemConfig),
+                Lang.Get("mainform.bootstrap.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+            if (choice == DialogResult.Yes)
+            {
+                try { File.Copy(systemConfig, dedicated); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, Lang.Get("mainform.bootstrap.copyfailed", ex.Message),
+                        Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Verifica/installazione dipendenze (rclone, WinFsp)
+        // ---------------------------------------------------------------
+
+        /// <summary>All'avvio, controlla in silenzio ed eventualmente propone l'installazione senza disturbare se e' gia' tutto a posto.</summary>
+        private void CheckDependenciesAtStartup()
+        {
+            CheckDependencies(false);
+        }
+
+        private void CheckDependencies(bool forceShowUpToDateMessage)
+        {
+            bool rcloneOk = DependencyChecker.IsRcloneAvailable(_settings.RcloneExePath);
+
+            // Se rclone non e' disponibile al percorso configurato, ma l'abbiamo gia'
+            // scaricato noi in passato, aggiorniamo il percorso e riproviamo prima di
+            // proporre un nuovo download.
+            if (!rcloneOk)
+            {
+                string localRclone = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rclone", "rclone.exe");
+                if (File.Exists(localRclone) && DependencyChecker.IsRcloneAvailable(localRclone))
+                {
+                    _settings.RcloneExePath = localRclone;
+                    _settings.Save();
+                    rcloneOk = true;
+                }
+            }
+
+            bool winFspOk = DependencyChecker.IsWinFspInstalled();
+
+            if (rcloneOk && winFspOk)
+            {
+                if (forceShowUpToDateMessage)
+                    MessageBox.Show(this, Lang.Get("dependencies.alreadyok"), Lang.Get("dependencies.title"),
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dlg = new DependencyInstallForm(!rcloneOk, !winFspOk))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                var links = LinksConfig.LoadOrCreateDefaults(_settings.ResolvedLinksJsonPath());
+                string appDir = AppDomain.CurrentDomain.BaseDirectory;
+                using (var progress = new InstallProgressForm())
+                {
+                    Exception installError = null;
+                    var thread = new Thread(() =>
+                    {
+                        try
+                        {
+                            if (!rcloneOk)
+                            {
+                                progress.Report(Lang.Get("dependencies.progress.rclone"));
+                                string rcloneExe = DependencyInstaller.DownloadAndInstallRclone(appDir, links.Rclone.DownloadUrl);
+                                progress.Invoke(new Action(() =>
+                                {
+                                    _settings.RcloneExePath = rcloneExe;
+                                    _settings.Save();
+                                }));
+                            }
+                            if (!winFspOk)
+                            {
+                                progress.Report(Lang.Get("dependencies.progress.winfsp"));
+                                DependencyInstaller.DownloadAndRunWinFspInstaller(progress, links.WinFsp.DownloadUrl);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            installError = ex;
+                        }
+                        finally
+                        {
+                            progress.Invoke(new Action(() => progress.Close()));
+                        }
+                    });
+                    thread.IsBackground = true;
+                    thread.Start();
+                    progress.ShowDialog(this);
+
+                    if (installError != null)
+                    {
+                        MessageBox.Show(this, Lang.Get("dependencies.installfailed", installError.Message),
+                            Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    else
+                    {
+                        MessageBox.Show(this, Lang.Get("dependencies.installdone"), Lang.Get("dependencies.title"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,49 @@
+name: Build and Release
+
+# Si attiva quando pubblichi un tag che inizia con "v" (es. v1.0.0), oppure
+# manualmente da Actions > Build and Release > Run workflow.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build (target .NET Framework 4.5)
+        run: msbuild RcloneMountManager.csproj /p:Configuration=Release /p:Platform=AnyCPU /verbosity:minimal
+
+      - name: Assemble release package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release-package | Out-Null
+          Copy-Item bin\Release\RcloneMountManager.exe release-package\
+          Copy-Item LICENSE.txt release-package\
+          Copy-Item lang-*.json release-package\
+          Copy-Item links.json release-package\
+          Compress-Archive -Path release-package\* -DestinationPath rclone-mount-manager-release.zip
+
+      # Sempre allegato come artifact scaricabile dalla pagina della run,
+      # anche per le build di prova (workflow_dispatch) senza un tag.
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rclone-mount-manager-release
+          path: rclone-mount-manager-release.zip
+
+      # Solo quando la run parte da un tag "v*": crea/aggiorna la Release
+      # su GitHub e ci allega lo zip.
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: rclone-mount-manager-release.zip

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Rclone Mount Manager
+  Copyright (C) 2026 Matteo Trasi - ABC Corsi - https://www.corsi-cad.it
+  Licensed under the GNU General Public License v3.0 (see LICENSE.txt)
+
+  This project file is used by the GitHub Actions workflow to build the
+  official release on a real Windows runner, targeting .NET Framework 4.5
+  explicitly (not whichever version happens to be installed on the build
+  machine): this guarantees the compiled executable only uses APIs
+  available from 4.5 onward, so it runs on any newer .NET Framework too.
+
+  This is NOT required to build the project locally: build.bat compiles
+  directly with csc.exe, no MSBuild or Visual Studio needed. This file
+  only matters for the automated release build, and for anyone who
+  prefers to open the project in Visual Studio.
+-->
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>RcloneMountManager</RootNamespace>
+    <AssemblyName>RcloneMountManager</AssemblyName>
+    <TargetFrameworkVersion>v4.5</TargetFrameworkVersion>
+    <LangVersion>5</LangVersion>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <FileAlignment>512</FileAlignment>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
