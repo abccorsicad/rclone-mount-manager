@@ -71,7 +71,11 @@ See `README.txt` for detailed instructions: in short, just run
 
 This repository includes a GitHub Actions workflow
 (`.github/workflows/build.yml`) that builds the official release on a
-real Windows runner, targeting .NET Framework 4.5 explicitly. To publish
+real Windows runner, targeting .NET Framework 4.7.2 (GitHub's Windows
+runners no longer ship the targeting pack for 4.5, the program's actual
+minimum requirement — the compiled executable still only calls APIs
+available since 4.5, this only affects which reference assemblies the
+compiler checks against). To publish
 a new release:
 
 1. Push a tag that starts with `v` (e.g. `v1.0.0`):

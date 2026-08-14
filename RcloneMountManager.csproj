@@ -5,10 +5,16 @@
   Licensed under the GNU General Public License v3.0 (see LICENSE.txt)
 
   This project file is used by the GitHub Actions workflow to build the
-  official release on a real Windows runner, targeting .NET Framework 4.5
+  official release on a real Windows runner, targeting .NET Framework 4.7.2
   explicitly (not whichever version happens to be installed on the build
   machine): this guarantees the compiled executable only uses APIs
-  available from 4.5 onward, so it runs on any newer .NET Framework too.
+  available from 4.7.2 onward, so it runs on any newer .NET Framework too.
+  (4.7.2 was chosen over the program's real minimum requirement of 4.5
+  because GitHub's Windows runners no longer ship the 4.5 targeting pack,
+  a version Microsoft itself considers out of support. This doesn't change
+  what the compiled program actually needs at runtime — the code still
+  only calls APIs available since 4.5 — it only means the compiler no
+  longer double-checks that for us against the 4.5 API surface specifically.)
 
   This is NOT required to build the project locally: build.bat compiles
   directly with csc.exe, no MSBuild or Visual Studio needed. This file
@@ -22,7 +28,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>RcloneMountManager</RootNamespace>
     <AssemblyName>RcloneMountManager</AssemblyName>
-    <TargetFrameworkVersion>v4.5</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
     <LangVersion>5</LangVersion>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <OutputPath>bin\$(Configuration)\</OutputPath>
