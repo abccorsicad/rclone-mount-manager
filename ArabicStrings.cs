@@ -48,6 +48,8 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "تعديل" },
                 { "mainform.button.delete", "حذف" },
                 { "mainform.button.openpath", "فتح المسار" },
+                { "mainform.button.rclonegui", "الإعداد عبر المتصفح (rclone gui)" },
+                { "mainform.rclonegui.failed", "تعذّر تشغيل rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "غير معدّ" },
                 { "mainform.status.active", "نشط" },

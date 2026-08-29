@@ -91,6 +91,16 @@ You can also trigger a build manually, without publishing a release,
 from the Actions tab (`Build and Release` > `Run workflow`) — useful to
 verify the build works before tagging.
 
+### Code signing (optional)
+
+The workflow can optionally sign the executable through
+[SignPath Foundation](https://signpath.org), which provides free code
+signing for qualifying open-source projects — this avoids "unknown
+publisher" warnings and antivirus false positives on unsigned binaries.
+Signing is entirely optional and inactive until configured: see the
+comments in `.github/workflows/build.yml` for the exact secrets/variables
+to set once your project is approved.
+
 ## License
 
 This project is distributed under the **GNU General Public License

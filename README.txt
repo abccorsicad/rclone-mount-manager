@@ -291,3 +291,21 @@ Nota sull'arabo: il testo viene mostrato correttamente (in arabo), ma le
 finestre del programma non si "specchiano" automaticamente da destra a
 sinistra (RTL) — quella sarebbe una modifica separata e piu' invasiva
 all'interfaccia grafica, non inclusa qui. Se ti serve, fammelo sapere.
+
+Avvio automatico al login
+------------------------------
+Il flag "Avvio automatico al login" di un mount (nella finestra Nuovo/
+Modifica) ora e' collegato per davvero a un avvio reale: se ALMENO un
+mount ha questo flag attivo, il programma si registra nella chiave Run
+del Registro di Windows (utente corrente, non serve essere
+amministratore); se nessun mount ce l'ha piu', la voce viene rimossa. Ad
+ogni avvio del programma (incluso quindi l'avvio automatico al login),
+tutti i mount con il flag attivo vengono montati in automatico, con lo
+stesso controllo di riuscita/errore del pulsante "Monta" manuale.
+
+Configurazione via browser (rclone gui)
+--------------------------------------------
+Il pulsante "Configura via browser (rclone gui)" nella finestra
+principale avvia l'interfaccia di configurazione integrata di rclone nel
+browser (equivalente a "rclone gui --config <file dedicato>" da riga di
+comando), senza mostrare la finestra della console.

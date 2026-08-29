@@ -7,8 +7,13 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-     permissions:
-     contents: write
+
+# Il token automatico (GITHUB_TOKEN) e' di sola lettura per default: senza
+# questo, la creazione della Release fallisce con un errore 403 "Resource
+# not accessible by integration".
+permissions:
+  contents: write
+  actions: read
 
 jobs:
   build:
@@ -21,14 +26,67 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Build (target .NET Framework 4.5)
+      # Il progetto punta a .NET Framework 4.7.2 (il requisito reale del
+      # programma resta 4.5: 4.7.2 e' quello che i runner Windows di
+      # GitHub hanno garantito come targeting pack disponibile).
+      - name: Build
         run: msbuild RcloneMountManager.csproj /p:Configuration=Release /p:Platform=AnyCPU /verbosity:minimal
+
+      # ---------------------------------------------------------------
+      # Firma del codice (SignPath) — OPZIONALE, si attiva da sola.
+      #
+      # Finche' i tre "repository variable" e il secret sotto non sono
+      # impostati, questi due step vengono saltati e la build prosegue con
+      # l'eseguibile non firmato, esattamente come faceva prima. Una volta
+      # che il progetto e' stato approvato da SignPath Foundation
+      # (https://signpath.org/apply) e hai creato un progetto/policy sul
+      # loro portale, imposta:
+      #   - Settings > Secrets and variables > Actions > Secrets:
+      #       SIGNPATH_API_TOKEN
+      #   - Settings > Secrets and variables > Actions > Variables:
+      #       SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+      #       SIGNPATH_SIGNING_POLICY_SLUG
+      # Da quel momento la firma parte automaticamente ad ogni release.
+      # NB: ogni richiesta di firma va approvata a mano sul portale
+      # SignPath — questo step resta "in attesa" (wait-for-completion)
+      # finche' non lo fai.
+      # ---------------------------------------------------------------
+      - name: Upload unsigned executable
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+        id: upload-unsigned-exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: bin\Release\RcloneMountManager.exe
+
+      - name: Submit signing request to SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
+          organization-id: "${{ vars.SIGNPATH_ORGANIZATION_ID }}"
+          project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG }}"
+          signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}"
+          github-artifact-id: "${{ steps.upload-unsigned-exe.outputs.artifact-id }}"
+          wait-for-completion: true
+          output-artifact-directory: "signed"
+
+      - name: Pick final executable (signed if available, unsigned otherwise)
+        shell: pwsh
+        run: |
+          if (Test-Path "signed\RcloneMountManager.exe") {
+            Copy-Item "signed\RcloneMountManager.exe" "RcloneMountManager.exe"
+            Write-Host "Using SIGNED executable."
+          } else {
+            Copy-Item "bin\Release\RcloneMountManager.exe" "RcloneMountManager.exe"
+            Write-Host "Using UNSIGNED executable (SignPath not configured yet)."
+          }
 
       - name: Assemble release package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path release-package | Out-Null
-          Copy-Item bin\Release\RcloneMountManager.exe release-package\
+          Copy-Item RcloneMountManager.exe release-package\
           Copy-Item LICENSE.txt release-package\
           Copy-Item lang-*.json release-package\
           Copy-Item links.json release-package\

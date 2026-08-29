@@ -54,6 +54,8 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "Edit" },
                 { "mainform.button.delete", "Delete" },
                 { "mainform.button.openpath", "Open path" },
+                { "mainform.button.rclonegui", "Configure via browser (rclone gui)" },
+                { "mainform.rclonegui.failed", "Could not start rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "Not configured" },
                 { "mainform.status.active", "Active" },

@@ -40,6 +40,7 @@ namespace RcloneMountManager
         private readonly Button _btnDelete = new Button();
         private readonly Button _btnNew = new Button();
         private readonly Button _btnOpenPath = new Button();
+        private readonly Button _btnRcloneGui = new Button();
 
         public MainForm(Settings settings)
         {
@@ -56,7 +57,7 @@ namespace RcloneMountManager
             BuildList();
             BuildButtons();
 
-            Load += (s, e) => { OfferConfigBootstrap(); CheckDependenciesAtStartup(); RefreshList(); };
+            Load += (s, e) => { OfferConfigBootstrap(); CheckDependenciesAtStartup(); RefreshList(); AutoMountFlaggedEntries(); };
             _list.SelectedIndexChanged += (s, e) => UpdateButtonState();
             _list.DoubleClick += (s, e) => { if (_btnMount.Enabled) MountSelected(); };
         }
@@ -162,8 +163,9 @@ namespace RcloneMountManager
             _btnEdit.Text = Lang.Get("mainform.button.edit");
             _btnDelete.Text = Lang.Get("mainform.button.delete");
             _btnOpenPath.Text = Lang.Get("mainform.button.openpath");
+            _btnRcloneGui.Text = Lang.Get("mainform.button.rclonegui");
 
-            foreach (var b in new[] { _btnNew, _btnMount, _btnUnmount, _btnEdit, _btnDelete, _btnOpenPath })
+            foreach (var b in new[] { _btnNew, _btnMount, _btnUnmount, _btnEdit, _btnDelete, _btnOpenPath, _btnRcloneGui })
             {
                 b.Width = 110;
                 b.Height = 28;
@@ -175,7 +177,37 @@ namespace RcloneMountManager
             _btnEdit.Click += (s, e) => EditSelected();
             _btnDelete.Click += (s, e) => DeleteSelected();
             _btnOpenPath.Click += (s, e) => OpenSelectedPath();
+            _btnRcloneGui.Click += (s, e) => OpenRcloneGui();
             Controls.Add(panel);
+        }
+
+        /// <summary>
+        /// Avvia "rclone gui" (l'interfaccia di configurazione integrata di
+        /// rclone, nel browser) sul file di configurazione dedicato di questo
+        /// programma, senza mostrare la finestra della console.
+        /// </summary>
+        private void OpenRcloneGui()
+        {
+            try
+            {
+                string args = "gui";
+                if (!string.IsNullOrEmpty(RcloneConfig.ConfigPath))
+                    args += " --config " + RcloneConfig.QuoteArg(RcloneConfig.ConfigPath);
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = _settings.RcloneExePath,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.rclonegui.failed", ex.Message),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         // ---------------------------------------------------------------
@@ -293,6 +325,7 @@ namespace RcloneMountManager
                 if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result != null)
                 {
                     MountStore.Save(_settings.ResolvedMountsJsonPath(), dlg.Result);
+                    UpdateAutoStartRegistration();
                     RefreshList();
                 }
             }
@@ -310,6 +343,7 @@ namespace RcloneMountManager
                 if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result != null)
                 {
                     MountStore.Save(_settings.ResolvedMountsJsonPath(), dlg.Result);
+                    UpdateAutoStartRegistration();
                     RefreshList();
                 }
             }
@@ -350,7 +384,41 @@ namespace RcloneMountManager
             }
 
             MountStore.Delete(_settings.ResolvedMountsJsonPath(), m.RemoteName);
+            UpdateAutoStartRegistration();
             RefreshList();
+        }
+
+        /// <summary>
+        /// Aggiorna la voce nel Registro di Windows che fa partire il programma
+        /// al login: presente se ALMENO un mount ha "Avvio automatico al login"
+        /// attivo, assente altrimenti. Va richiamato dopo ogni salvataggio o
+        /// eliminazione di un mount.
+        /// </summary>
+        private void UpdateAutoStartRegistration()
+        {
+            try
+            {
+                var entries = MountStore.LoadEntries(_settings.ResolvedMountsJsonPath());
+                bool any = entries.Any(e => e.AutoStartAtLogin);
+                AutoStartManager.SetEnabled(any);
+            }
+            catch
+            {
+                // Non deve mai impedire il normale salvataggio/eliminazione del mount.
+            }
+        }
+
+        /// <summary>
+        /// Chiamato all'avvio del programma: monta automaticamente ogni voce
+        /// con "Avvio automatico al login" attivo, se non gia' in esecuzione.
+        /// </summary>
+        private void AutoMountFlaggedEntries()
+        {
+            foreach (var m in _current.ToList())
+            {
+                if (m.Entry != null && m.Entry.AutoStartAtLogin && !_runningProcesses.ContainsKey(m.RemoteName))
+                    PerformMount(m);
+            }
         }
 
         private void OpenSelectedPath()
@@ -373,6 +441,17 @@ namespace RcloneMountManager
         {
             var m = SelectedModel;
             if (m == null || m.Entry == null) return;
+            PerformMount(m);
+        }
+
+        /// <summary>
+        /// Il vero e proprio "Monta": estratto a parte (non piu' legato alla sola
+        /// selezione nella lista) cosi' puo' essere richiamato anche dal
+        /// montaggio automatico all'avvio del programma.
+        /// </summary>
+        private void PerformMount(MountViewModel m)
+        {
+            if (m.Entry == null) return;
 
             if (!MountPointKind.IsDriveLetter(m.Entry.MountPoint) && !EnsureParentFolderExists(m.Entry.MountPoint))
                 return; // l'utente ha scelto Annulla, o la creazione della cartella e' fallita
