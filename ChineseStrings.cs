@@ -48,7 +48,7 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "编辑" },
                 { "mainform.button.delete", "删除" },
                 { "mainform.button.openpath", "打开路径" },
-                { "mainform.button.rclonegui", "通过浏览器配置（rclone gui）" },
+                { "mainform.button.rclonegui", "浏览器配置" },
                 { "mainform.rclonegui.failed", "无法启动 rclone gui：\n{0}" },
 
                 { "mainform.status.unconfigured", "未配置" },
@@ -133,6 +133,8 @@ namespace RcloneMountManager
 
                 { "mountedit.mount.driveletter", "驱动器盘符" },
                 { "mountedit.mount.folder", "NTFS 文件夹" },
+                { "mountedit.warning.driveinuse", "⚠ 该盘符目前已被占用" },
+                { "mountedit.warning.folderexists", "⚠ 所选路径已存在" },
                 { "mountedit.mount.networkmode", "在文件资源管理器中显示为网络驱动器（--network-mode）" },
                 { "mountedit.mount.autostart", "登录时自动启动" },
 

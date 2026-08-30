@@ -72,6 +72,7 @@ namespace RcloneMountManager
         private readonly ComboBox _cboDriveLetter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
         private readonly TextBox _txtFolderPath = new TextBox { Width = 260, Text = @"C:\Mount\MioDisco" };
         private readonly Label _lblMountPoint = new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
+        private readonly Label _lblMountPointWarning = new Label { AutoSize = true, ForeColor = Color.DarkOrange, Visible = false };
 
         private readonly ComboBox _cboPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
         private readonly ComboBox _cboVfsMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
@@ -160,7 +161,7 @@ namespace RcloneMountManager
             _s3Provider.Items.AddRange(new object[] { "AWS", "Other" });
             _s3Provider.SelectedIndex = 0;
 
-            foreach (var letter in GetFreeDriveLetters())
+            foreach (var letter in GetDriveLetterOptions())
                 _cboDriveLetter.Items.Add(letter);
             if (_cboDriveLetter.Items.Count > 0) _cboDriveLetter.SelectedIndex = 0;
 
@@ -241,6 +242,7 @@ namespace RcloneMountManager
             _txtFolderPath.Margin = new Padding(3);
             mountLayout.Controls.Add(_cboDriveLetter, 1, mpRow);
             mountLayout.Controls.Add(_txtFolderPath, 1, mpRow);
+            AddFullWidthRow(mountLayout, _lblMountPointWarning);
 
             AddFullWidthRow(mountLayout, _chkNetworkMode);
 
@@ -394,6 +396,8 @@ namespace RcloneMountManager
             _cboRemote.TextChanged += (s, e) => RefreshRemoteMode();
             _cboCloudType.SelectedIndexChanged += (s, e) => { RefreshCloudFields(); MarkNotConfiguredYet(); };
             _rbDriveLetter.CheckedChanged += (s, e) => RefreshMountKind();
+            _cboDriveLetter.SelectedIndexChanged += (s, e) => RefreshMountPointWarning();
+            _txtFolderPath.TextChanged += (s, e) => RefreshMountPointWarning();
             _ftpExplicitTls.CheckedChanged += (s, e) => RefreshFtpTlsFields();
             _cboPreset.SelectedIndexChanged += (s, e) => RefreshPresetFields();
             _btnAdvancedParams.Click += (s, e) => OpenAdvancedParams();
@@ -453,6 +457,41 @@ namespace RcloneMountManager
             _txtFolderPath.Visible = !isDrive;
             _chkNetworkMode.Visible = isDrive;
             if (!isDrive) _chkNetworkMode.Checked = false;
+            RefreshMountPointWarning();
+        }
+
+        /// <summary>
+        /// Avviso non bloccante (non impedisce mai OK): se la lettera scelta e'
+        /// gia' montata in questo momento, o se la cartella scelta esiste gia'.
+        /// </summary>
+        private void RefreshMountPointWarning()
+        {
+            if (_rbDriveLetter.Checked)
+            {
+                string letter = _cboDriveLetter.SelectedItem as string;
+                bool mounted = false;
+                if (!string.IsNullOrEmpty(letter))
+                {
+                    try
+                    {
+                        string root = letter.EndsWith(":") ? letter + "\\" : letter;
+                        mounted = new DriveInfo(root).IsReady;
+                    }
+                    catch
+                    {
+                        mounted = false;
+                    }
+                }
+                _lblMountPointWarning.Visible = mounted;
+                if (mounted) _lblMountPointWarning.Text = Lang.Get("mountedit.warning.driveinuse");
+            }
+            else
+            {
+                string path = _txtFolderPath.Text.Trim();
+                bool exists = !string.IsNullOrEmpty(path) && Directory.Exists(path);
+                _lblMountPointWarning.Visible = exists;
+                if (exists) _lblMountPointWarning.Text = Lang.Get("mountedit.warning.folderexists");
+            }
         }
 
         private void OpenAdvancedParams()
@@ -692,19 +731,20 @@ namespace RcloneMountManager
         // Utilita'
         // ---------------------------------------------------------------
 
-        private static List<string> GetFreeDriveLetters()
+        /// <summary>
+        /// Elenca TUTTE le lettere D-Z, senza escludere quelle gia' montate:
+        /// altrimenti, modificando un mount la cui lettera e' attiva in quel
+        /// momento, la sua stessa lettera sparirebbe dall'elenco (bug reale
+        /// riscontrato: dopo OK non era piu' possibile nemmeno smontarla,
+        /// perche' non risultava piu' associata a quella voce). L'eventuale
+        /// conflitto viene segnalato a parte con un'etichetta di avviso non
+        /// bloccante (vedi RefreshMountPointWarning), non impedendo la scelta.
+        /// </summary>
+        private static List<string> GetDriveLetterOptions()
         {
-            var used = new HashSet<string>(
-                DriveInfo.GetDrives().Select(d => d.Name.Substring(0, 2).ToUpperInvariant()),
-                StringComparer.OrdinalIgnoreCase);
-
-            var free = new List<string>();
-            for (char c = 'D'; c <= 'Z'; c++)
-            {
-                string letter = c + ":";
-                if (!used.Contains(letter)) free.Add(letter);
-            }
-            return free;
+            var all = new List<string>();
+            for (char c = 'D'; c <= 'Z'; c++) all.Add(c + ":");
+            return all;
         }
 
         private class ComboItem

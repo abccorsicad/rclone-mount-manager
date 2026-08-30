@@ -50,7 +50,7 @@ namespace RcloneMountManager
 
             Text = Lang.Get("mainform.title");
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(820, 440);
+            ClientSize = new Size(900, 440);
             Font = new Font("Segoe UI", 9f);
 
             BuildMenu();
@@ -167,7 +167,7 @@ namespace RcloneMountManager
 
             foreach (var b in new[] { _btnNew, _btnMount, _btnUnmount, _btnEdit, _btnDelete, _btnOpenPath, _btnRcloneGui })
             {
-                b.Width = 110;
+                b.Width = 100;
                 b.Height = 28;
                 panel.Controls.Add(b);
             }

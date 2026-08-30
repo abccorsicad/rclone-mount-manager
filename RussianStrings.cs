@@ -48,7 +48,7 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "Изменить" },
                 { "mainform.button.delete", "Удалить" },
                 { "mainform.button.openpath", "Открыть путь" },
-                { "mainform.button.rclonegui", "Настроить через браузер (rclone gui)" },
+                { "mainform.button.rclonegui", "Веб-настройка" },
                 { "mainform.rclonegui.failed", "Не удалось запустить rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "Не настроено" },
@@ -133,6 +133,8 @@ namespace RcloneMountManager
 
                 { "mountedit.mount.driveletter", "Буква диска" },
                 { "mountedit.mount.folder", "Папка NTFS" },
+                { "mountedit.warning.driveinuse", "⚠ Этот диск сейчас уже подключён" },
+                { "mountedit.warning.folderexists", "⚠ Выбранный путь уже существует" },
                 { "mountedit.mount.networkmode", "Показывать как сетевой диск в проводнике (--network-mode)" },
                 { "mountedit.mount.autostart", "Запускать автоматически при входе в систему" },
 

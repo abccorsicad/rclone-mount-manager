@@ -48,7 +48,7 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "Editar" },
                 { "mainform.button.delete", "Eliminar" },
                 { "mainform.button.openpath", "Abrir ruta" },
-                { "mainform.button.rclonegui", "Configurar desde el navegador (rclone gui)" },
+                { "mainform.button.rclonegui", "Config. navegador" },
                 { "mainform.rclonegui.failed", "No se pudo iniciar rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "No configurado" },
@@ -133,6 +133,8 @@ namespace RcloneMountManager
 
                 { "mountedit.mount.driveletter", "Letra de unidad" },
                 { "mountedit.mount.folder", "Carpeta NTFS" },
+                { "mountedit.warning.driveinuse", "⚠ Esta unidad ya está montada actualmente" },
+                { "mountedit.warning.folderexists", "⚠ La ruta elegida ya existe" },
                 { "mountedit.mount.networkmode", "Mostrar como unidad de red en el Explorador de archivos (--network-mode)" },
                 { "mountedit.mount.autostart", "Iniciar automáticamente al iniciar sesión" },
 

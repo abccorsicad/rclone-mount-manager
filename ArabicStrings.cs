@@ -48,7 +48,7 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "تعديل" },
                 { "mainform.button.delete", "حذف" },
                 { "mainform.button.openpath", "فتح المسار" },
-                { "mainform.button.rclonegui", "الإعداد عبر المتصفح (rclone gui)" },
+                { "mainform.button.rclonegui", "إعداد المتصفح" },
                 { "mainform.rclonegui.failed", "تعذّر تشغيل rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "غير معدّ" },
@@ -133,6 +133,8 @@ namespace RcloneMountManager
 
                 { "mountedit.mount.driveletter", "حرف محرك الأقراص" },
                 { "mountedit.mount.folder", "مجلد NTFS" },
+                { "mountedit.warning.driveinuse", "⚠ هذا القرص متصل بالفعل حاليًا" },
+                { "mountedit.warning.folderexists", "⚠ المسار المختار موجود بالفعل" },
                 { "mountedit.mount.networkmode", "إظهاره كمحرك أقراص شبكي في مستكشف الملفات (--network-mode)" },
                 { "mountedit.mount.autostart", "البدء تلقائيًا عند تسجيل الدخول" },
 

@@ -54,7 +54,7 @@ namespace RcloneMountManager
                 { "mainform.button.edit", "Edit" },
                 { "mainform.button.delete", "Delete" },
                 { "mainform.button.openpath", "Open path" },
-                { "mainform.button.rclonegui", "Configure via browser (rclone gui)" },
+                { "mainform.button.rclonegui", "Browser Config" },
                 { "mainform.rclonegui.failed", "Could not start rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "Not configured" },
@@ -140,6 +140,8 @@ namespace RcloneMountManager
 
                 { "mountedit.mount.driveletter", "Drive letter" },
                 { "mountedit.mount.folder", "NTFS folder" },
+                { "mountedit.warning.driveinuse", "⚠ This drive is currently already mounted" },
+                { "mountedit.warning.folderexists", "⚠ The chosen path already exists" },
                 { "mountedit.mount.networkmode", "Show as a network drive in File Explorer (--network-mode)" },
                 { "mountedit.mount.autostart", "Start automatically at login" },
 
