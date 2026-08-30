@@ -39,14 +39,16 @@ namespace RcloneMountManager
                 { "mainform.menu.dependencies", "Check components (rclone/WinFsp)..." },
                 { "mainform.menu.exit", "Exit" },
                 { "mainform.menu.about", "About" },
+                { "mainform.menu.view", "View" },
+                { "mainform.menu.columns", "Columns" },
                 { "mainform.menu.language", "Language" },
 
                 { "mainform.column.name", "Name" },
                 { "mainform.column.remote", "Remote" },
                 { "mainform.column.type", "Type" },
                 { "mainform.column.mountpoint", "Mount point" },
-                { "mainform.column.status", "Status" },
-                { "mainform.column.running", "Running" },
+                { "mainform.column.status", "Last action" },
+                { "mainform.column.running", "Mounted" },
 
                 { "mainform.button.new", "New" },
                 { "mainform.button.mount", "Mount" },

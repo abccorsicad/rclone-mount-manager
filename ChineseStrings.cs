@@ -33,14 +33,16 @@ namespace RcloneMountManager
                 { "mainform.menu.dependencies", "检查组件（rclone/WinFsp）..." },
                 { "mainform.menu.exit", "退出" },
                 { "mainform.menu.about", "关于" },
+                { "mainform.menu.view", "查看" },
+                { "mainform.menu.columns", "列" },
                 { "mainform.menu.language", "语言" },
 
                 { "mainform.column.name", "名称" },
                 { "mainform.column.remote", "远程" },
                 { "mainform.column.type", "类型" },
                 { "mainform.column.mountpoint", "挂载点" },
-                { "mainform.column.status", "状态" },
-                { "mainform.column.running", "运行中" },
+                { "mainform.column.status", "上次操作" },
+                { "mainform.column.running", "已挂载" },
 
                 { "mainform.button.new", "新建" },
                 { "mainform.button.mount", "挂载" },

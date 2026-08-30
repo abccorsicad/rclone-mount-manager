@@ -43,8 +43,8 @@ namespace RcloneMountManager
                 { "mainform.column.remote", "Remote" },
                 { "mainform.column.type", "Tipo" },
                 { "mainform.column.mountpoint", "Punto di mount" },
-                { "mainform.column.status", "Stato" },
-                { "mainform.column.running", "In esecuzione" },
+                { "mainform.column.status", "Ultima azione" },
+                { "mainform.column.running", "Montato" },
 
                 { "mainform.button.new", "Nuovo" },
                 { "mainform.button.mount", "Monta" },
@@ -214,6 +214,8 @@ namespace RcloneMountManager
 
                 // ---- Informazioni / licenza ----
                 { "mainform.menu.about", "Informazioni" },
+                { "mainform.menu.view", "Visualizza" },
+                { "mainform.menu.columns", "Colonne" },
                 { "mainform.menu.language", "Lingua" },
                 { "about.title", "Informazioni" },
                 { "about.program", "Rclone Mount Manager" },

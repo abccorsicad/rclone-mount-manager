@@ -53,8 +53,8 @@ namespace RcloneMountManager
             ClientSize = new Size(900, 440);
             Font = new Font("Segoe UI", 9f);
 
-            BuildMenu();
             BuildList();
+            BuildMenu();
             BuildButtons();
 
             Load += (s, e) => { OfferConfigBootstrap(); CheckDependenciesAtStartup(); RefreshList(); AutoMountFlaggedEntries(); };
@@ -78,6 +78,8 @@ namespace RcloneMountManager
             var mAbout = new ToolStripMenuItem(Lang.Get("mainform.menu.about"));
             var mLanguage = new ToolStripMenuItem(Lang.Get("mainform.menu.language"));
             BuildLanguageMenu(mLanguage);
+            var mView = new ToolStripMenuItem(Lang.Get("mainform.menu.view"));
+            BuildColumnsMenu(mView);
 
             mImport.Click += (s, e) => ImportConfig();
             mExport.Click += (s, e) => ExportConfig();
@@ -95,10 +97,37 @@ namespace RcloneMountManager
             mFile.DropDownItems.Add(mExit);
 
             menu.Items.Add(mFile);
+            menu.Items.Add(mView);
             menu.Items.Add(mLanguage);
             menu.Items.Add(mAbout);
             MainMenuStrip = menu;
             Controls.Add(menu);
+        }
+
+        /// <summary>
+        /// Menu "Visualizza > Colonne": una voce con segno di spunta per ogni
+        /// colonna dell'elenco, per mostrarla/nasconderla. La colonna viene
+        /// "nascosta" impostandone la larghezza a 0 (WinForms ListView non ha
+        /// un vero concetto di colonna nascosta) e ripristinata alla larghezza
+        /// originale quando la si riseleziona.
+        /// </summary>
+        private void BuildColumnsMenu(ToolStripMenuItem mView)
+        {
+            var mColumns = new ToolStripMenuItem(Lang.Get("mainform.menu.columns"));
+            foreach (var col in _columns)
+            {
+                var item = new ToolStripMenuItem(col.Header.Text) { CheckOnClick = true, Checked = col.Visible };
+                var captured = col; // cattura locale per la closure
+                item.Click += (s, e) => ToggleColumn(captured, item.Checked);
+                mColumns.DropDownItems.Add(item);
+            }
+            mView.DropDownItems.Add(mColumns);
+        }
+
+        private void ToggleColumn(ColumnInfo col, bool visible)
+        {
+            col.Visible = visible;
+            col.Header.Width = visible ? col.DefaultWidth : 0;
         }
 
         /// <summary>
@@ -132,19 +161,36 @@ namespace RcloneMountManager
             Application.Exit();
         }
 
+        /// <summary>Tiene traccia della larghezza "vera" di ogni colonna, per poterla
+        /// nascondere (Width=0) e poi ripristinare esattamente com'era.</summary>
+        private class ColumnInfo
+        {
+            public ColumnHeader Header;
+            public int DefaultWidth;
+            public bool Visible;
+        }
+        private readonly List<ColumnInfo> _columns = new List<ColumnInfo>();
+
         private void BuildList()
         {
-            _list.Columns.Add(Lang.Get("mainform.column.name"), 180);
-            _list.Columns.Add(Lang.Get("mainform.column.remote"), 130);
-            _list.Columns.Add(Lang.Get("mainform.column.type"), 90);
-            _list.Columns.Add(Lang.Get("mainform.column.mountpoint"), 150);
-            _list.Columns.Add(Lang.Get("mainform.column.status"), 90);
-            _list.Columns.Add(Lang.Get("mainform.column.running"), 100);
+            AddColumn(Lang.Get("mainform.column.name"), 180, true);
+            AddColumn(Lang.Get("mainform.column.remote"), 130, true);
+            AddColumn(Lang.Get("mainform.column.type"), 90, true);
+            AddColumn(Lang.Get("mainform.column.mountpoint"), 150, true);
+            AddColumn(Lang.Get("mainform.column.status"), 90, false); // "Ultima azione": nascosta di default
+            AddColumn(Lang.Get("mainform.column.running"), 100, true);
 
             var listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 34, 10, 10) };
             listPanel.Controls.Add(_list);
             Controls.Add(listPanel);
             listPanel.BringToFront();
+        }
+
+        private void AddColumn(string text, int defaultWidth, bool visible)
+        {
+            var header = new ColumnHeader { Text = text, Width = visible ? defaultWidth : 0 };
+            _list.Columns.Add(header);
+            _columns.Add(new ColumnInfo { Header = header, DefaultWidth = defaultWidth, Visible = visible });
         }
 
         private void BuildButtons()
