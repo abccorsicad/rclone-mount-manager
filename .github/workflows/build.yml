@@ -26,6 +26,29 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      # Solo quando la run parte da un tag "vX.Y.Z": riscrive la versione in
+      # AssemblyInfo.cs facendola corrispondere al tag pubblicato, cosi' le
+      # proprieta' del file .exe (Esplora risorse > Dettagli) non restano
+      # ferme al valore committato nel sorgente. Se il tag non ha il formato
+      # atteso, o la run parte manualmente (workflow_dispatch) senza un tag,
+      # resta la versione gia' presente nel file.
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -match '^v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$') {
+            $revision = if ($matches[4]) { $matches[4] } else { "0" }
+            $version = "$($matches[1]).$($matches[2]).$($matches[3]).$revision"
+            Write-Host "Tag '$tag' -> versione $version"
+            (Get-Content AssemblyInfo.cs) `
+              -replace 'AssemblyVersion\("[^"]*"\)', "AssemblyVersion(`"$version`")" `
+              -replace 'AssemblyFileVersion\("[^"]*"\)', "AssemblyFileVersion(`"$version`")" |
+              Set-Content AssemblyInfo.cs
+          } else {
+            Write-Host "Tag '$tag' non nel formato vX.Y.Z atteso: mantengo la versione gia' presente in AssemblyInfo.cs"
+          }
+
       # Il progetto punta a .NET Framework 4.7.2 (il requisito reale del
       # programma resta 4.5: 4.7.2 e' quello che i runner Windows di
       # GitHub hanno garantito come targeting pack disponibile).

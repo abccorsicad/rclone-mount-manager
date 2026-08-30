@@ -72,7 +72,18 @@ namespace RcloneMountManager
         private readonly ComboBox _cboDriveLetter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
         private readonly TextBox _txtFolderPath = new TextBox { Width = 260, Text = @"C:\Mount\MioDisco" };
         private readonly Label _lblMountPoint = new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
-        private readonly Label _lblMountPointWarning = new Label { AutoSize = true, ForeColor = Color.DarkOrange, Visible = false };
+        // MaximumSize.Width limita la larghezza: oltre quella, il testo va a capo
+        // da solo e l'etichetta cresce in altezza (MaximumSize.Height=0 = nessun
+        // limite di altezza). Necessario perche' con 8 lingue la lunghezza del
+        // messaggio varia molto: una larghezza fissa qualunque sarebbe stata
+        // troppo stretta per certe lingue (e' il bug segnalato: testo tagliato).
+        private readonly Label _lblMountPointWarning = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(440, 0),
+            ForeColor = Color.DarkOrange,
+            Visible = false,
+        };
 
         private readonly ComboBox _cboPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
         private readonly ComboBox _cboVfsMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
