@@ -51,6 +51,9 @@ namespace RcloneMountManager
                 { "mainform.button.delete", "删除" },
                 { "mainform.button.openpath", "打开路径" },
                 { "mainform.button.rclonegui", "浏览器配置" },
+                { "mainform.button.unmountall", "全部卸载" },
+                { "mainform.unmountall.confirm", "将终止 {0} 个正在运行的 rclone 进程，无论它们属于哪个挂载。是否继续？" },
+                { "mainform.unmountall.none", "目前没有正在运行的 rclone 进程。" },
                 { "mainform.rclonegui.failed", "无法启动 rclone gui：\n{0}" },
 
                 { "mainform.status.unconfigured", "未配置" },

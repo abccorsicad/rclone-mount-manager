@@ -51,6 +51,9 @@ namespace RcloneMountManager
                 { "mainform.button.delete", "Eliminar" },
                 { "mainform.button.openpath", "Abrir caminho" },
                 { "mainform.button.rclonegui", "Config. navegador" },
+                { "mainform.button.unmountall", "Desmontar tudo" },
+                { "mainform.unmountall.confirm", "Serão terminados {0} processos rclone ativos, independentemente da montagem a que pertencem. Continuar?" },
+                { "mainform.unmountall.none", "Não há processos rclone ativos no momento." },
                 { "mainform.rclonegui.failed", "Não foi possível iniciar o rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "Não configurado" },

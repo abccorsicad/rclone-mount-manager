@@ -4,6 +4,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace RcloneMountManager
@@ -11,7 +12,7 @@ namespace RcloneMountManager
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -24,7 +25,14 @@ namespace RcloneMountManager
             string langPath = LanguageFiles.PathFor(appDir, settings.LanguageCode);
             Lang.Load(langPath, Lang.DefaultsFor(settings.LanguageCode));
 
-            Application.Run(new MainForm(settings));
+            // Il montaggio automatico dei mount con "Avvio automatico al login"
+            // deve scattare SOLO quando e' Windows a lanciare il programma al
+            // login (comando registrato con questo argomento da
+            // AutoStartManager), mai quando si apre il programma a mano.
+            bool isAutoStart = args != null &&
+                args.Any(a => string.Equals(a, AutoStartManager.AutoStartArgument, StringComparison.OrdinalIgnoreCase));
+
+            Application.Run(new MainForm(settings, isAutoStart));
         }
     }
 }

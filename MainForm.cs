@@ -3,6 +3,7 @@
 // Licensed under the GNU General Public License v3.0 (see LICENSE.txt)
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -16,6 +17,7 @@ namespace RcloneMountManager
     public class MainForm : Form
     {
         private readonly Settings _settings;
+        private readonly bool _isAutoStart;
         private readonly ListView _list = new ListView
         {
             View = View.Details,
@@ -41,24 +43,41 @@ namespace RcloneMountManager
         private readonly Button _btnNew = new Button();
         private readonly Button _btnOpenPath = new Button();
         private readonly Button _btnRcloneGui = new Button();
+        private readonly Button _btnUnmountAll = new Button();
 
-        public MainForm(Settings settings)
+        public MainForm(Settings settings, bool isAutoStart)
         {
+            _isAutoStart = isAutoStart;
             AppIcon.Apply(this);
             _settings = settings;
             RcloneConfig.ConfigPath = _settings.ResolvedRcloneConfigPath();
 
             Text = Lang.Get("mainform.title");
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(900, 440);
+            ClientSize = new Size(900, 490);
             Font = new Font("Segoe UI", 9f);
 
             BuildList();
             BuildMenu();
             BuildButtons();
 
-            Load += (s, e) => { OfferConfigBootstrap(); CheckDependenciesAtStartup(); RefreshList(); AutoMountFlaggedEntries(); };
+            Load += (s, e) =>
+            {
+                OfferConfigBootstrap();
+                CheckDependenciesAtStartup();
+                RefreshList();
+                // Auto-riparazione: se il programma era stato registrato per l'avvio
+                // automatico con una versione precedente (voce di registro senza
+                // l'argomento --autostart), la riallinea al formato corrente, senza
+                // aspettare che l'utente modifichi un mount per la prima volta.
+                UpdateAutoStartRegistration();
+                // Il montaggio automatico scatta SOLO se e' stato Windows a lanciare il
+                // programma al login (vedi Program.cs/AutoStartManager), mai quando si
+                // apre semplicemente il programma a mano.
+                if (_isAutoStart) AutoMountFlaggedEntries();
+            };
             _list.SelectedIndexChanged += (s, e) => UpdateButtonState();
+            _list.ColumnClick += (s, e) => SortByColumn(e.Column);
             _list.DoubleClick += (s, e) => { if (_btnMount.Enabled) MountSelected(); };
         }
 
@@ -198,9 +217,10 @@ namespace RcloneMountManager
             var panel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 46,
+                Height = 96,
                 Padding = new Padding(10),
                 FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
             };
 
             _btnNew.Text = Lang.Get("mainform.button.new");
@@ -210,13 +230,17 @@ namespace RcloneMountManager
             _btnDelete.Text = Lang.Get("mainform.button.delete");
             _btnOpenPath.Text = Lang.Get("mainform.button.openpath");
             _btnRcloneGui.Text = Lang.Get("mainform.button.rclonegui");
+            _btnUnmountAll.Text = Lang.Get("mainform.button.unmountall");
 
-            foreach (var b in new[] { _btnNew, _btnMount, _btnUnmount, _btnEdit, _btnDelete, _btnOpenPath, _btnRcloneGui })
-            {
-                b.Width = 100;
-                b.Height = 28;
-                panel.Controls.Add(b);
-            }
+            // Gruppo 1: riga 1 = Nuovo / Config. Browser — riga 2 = Modifica / Elimina
+            var group1 = BuildButtonGroup(_btnNew, _btnRcloneGui, _btnEdit, _btnDelete);
+            // Gruppo 2: riga 1 = Monta / Smonta — riga 2 = Apri percorso / Smonta tutto
+            var group2 = BuildButtonGroup(_btnMount, _btnUnmount, _btnOpenPath, _btnUnmountAll);
+            group2.Margin = new Padding(24, 0, 0, 0);
+
+            panel.Controls.Add(group1);
+            panel.Controls.Add(group2);
+
             _btnNew.Click += (s, e) => CreateNew();
             _btnMount.Click += (s, e) => MountSelected();
             _btnUnmount.Click += (s, e) => UnmountSelected();
@@ -224,7 +248,87 @@ namespace RcloneMountManager
             _btnDelete.Click += (s, e) => DeleteSelected();
             _btnOpenPath.Click += (s, e) => OpenSelectedPath();
             _btnRcloneGui.Click += (s, e) => OpenRcloneGui();
+            _btnUnmountAll.Click += (s, e) => UnmountAll();
             Controls.Add(panel);
+        }
+
+        /// <summary>Costruisce un gruppo 2x2 di pulsanti (usato per organizzare la barra pulsanti in blocchi logici).</summary>
+        private static TableLayoutPanel BuildButtonGroup(Button topLeft, Button topRight, Button bottomLeft, Button bottomRight)
+        {
+            var table = new TableLayoutPanel { ColumnCount = 2, RowCount = 2, AutoSize = true };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            foreach (var b in new[] { topLeft, topRight, bottomLeft, bottomRight })
+            {
+                b.Width = 110;
+                b.Height = 26;
+                b.Margin = new Padding(2);
+            }
+            table.Controls.Add(topLeft, 0, 0);
+            table.Controls.Add(topRight, 1, 0);
+            table.Controls.Add(bottomLeft, 0, 1);
+            table.Controls.Add(bottomRight, 1, 1);
+            return table;
+        }
+
+        /// <summary>
+        /// Termina TUTTI i processi rclone.exe trovati sul sistema, a
+        /// prescindere che siano associati o meno a un mount configurato in
+        /// questo programma. Utile per "ripulire" in un colpo solo, anche
+        /// mount avviati da fuori (script esterni, un'altra istanza...).
+        /// </summary>
+        private void UnmountAll()
+        {
+            List<RcloneProcessInfo> processes;
+            try
+            {
+                string exeName = Path.GetFileName(_settings.RcloneExePath);
+                processes = ProcessDetector.FindProcesses(string.IsNullOrEmpty(exeName) ? "rclone.exe" : exeName);
+            }
+            catch
+            {
+                processes = new List<RcloneProcessInfo>();
+            }
+
+            if (processes.Count == 0)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.unmountall.none"), Lang.Get("mainform.button.unmountall"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                FocusListDeferred();
+                return;
+            }
+
+            var confirm = MessageBox.Show(this, Lang.Get("mainform.unmountall.confirm", processes.Count),
+                Lang.Get("mainform.button.unmountall"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (confirm != DialogResult.Yes)
+            {
+                FocusListDeferred();
+                return;
+            }
+
+            foreach (var p in processes)
+            {
+                try
+                {
+                    var proc = Process.GetProcessById(p.Pid);
+                    if (!proc.HasExited) proc.Kill();
+                }
+                catch
+                {
+                    // Il processo potrebbe essere gia' terminato da solo nel frattempo: va bene comunque.
+                }
+            }
+
+            // Nessun mount puo' essere considerato ancora attivo dopo "Smonta tutto".
+            string jsonPath = _settings.ResolvedMountsJsonPath();
+            var entries = MountStore.LoadEntries(jsonPath);
+            foreach (var e in entries) e.Active = false;
+            MountStore.SaveEntries(jsonPath, entries);
+
+            RefreshList();
         }
 
         /// <summary>
@@ -262,6 +366,12 @@ namespace RcloneMountManager
 
         private void RefreshList()
         {
+            // Cattura la selezione corrente PRIMA di ricostruire l'elenco (gli
+            // elementi vengono ricreati da zero, quindi la selezione andrebbe
+            // altrimenti persa ad ogni Monta/Smonta/Modifica).
+            var selected = SelectedModel;
+            string previouslySelectedRemote = selected != null ? selected.RemoteName : null;
+
             try
             {
                 _current = MountStore.GetAll(_settings.RcloneExePath, _settings.ResolvedMountsJsonPath());
@@ -276,6 +386,7 @@ namespace RcloneMountManager
             DetectRunningProcesses();
 
             _list.Items.Clear();
+            ListViewItem itemToReselect = null;
             foreach (var m in _current)
             {
                 bool running = _runningProcesses.ContainsKey(m.RemoteName);
@@ -297,8 +408,36 @@ namespace RcloneMountManager
                 });
                 item.Tag = m;
                 _list.Items.Add(item);
+
+                if (previouslySelectedRemote != null &&
+                    string.Equals(m.RemoteName, previouslySelectedRemote, StringComparison.OrdinalIgnoreCase))
+                    itemToReselect = item;
             }
+
+            if (_sortColumn >= 0) _list.Sort(); // riapplica l'ordinamento scelto dall'utente anche dopo un aggiornamento
+
+            if (itemToReselect != null)
+            {
+                itemToReselect.Selected = true;
+                itemToReselect.Focused = true;
+                itemToReselect.EnsureVisible();
+                FocusListDeferred();
+            }
+
             UpdateButtonState();
+        }
+
+        /// <summary>
+        /// Riporta il focus sull'elenco, rimandato al giro successivo del ciclo
+        /// messaggi (BeginInvoke). Chiamare Focus() nello stesso istante in cui
+        /// si chiude una finestra modale (es. dopo "Modifica"/"Nuovo") spesso non
+        /// funziona sul vero .NET Framework: la finestra principale non ha
+        /// ancora riottenuto l'attivazione. Rimandarlo risolve in entrambi i
+        /// casi (con o senza dialogo di mezzo).
+        /// </summary>
+        private void FocusListDeferred()
+        {
+            BeginInvoke(new Action(() => { if (!IsDisposed) _list.Focus(); }));
         }
 
         /// <summary>
@@ -325,6 +464,43 @@ namespace RcloneMountManager
                 if (m.Entry == null) continue;
                 int? pid = ProcessDetector.FindMatchingPid(processes, m.Entry);
                 if (pid.HasValue) _runningProcesses[m.RemoteName] = pid.Value;
+            }
+        }
+
+        /// <summary>Colonna e verso dell'ordinamento correnti (per l'inversione al clic ripetuto).</summary>
+        private int _sortColumn = -1;
+        private bool _sortAscending = true;
+
+        /// <summary>Clic sull'intestazione: ordina per quella colonna, invertendo il verso se e' gia' quella attiva.</summary>
+        private void SortByColumn(int column)
+        {
+            if (_sortColumn == column) _sortAscending = !_sortAscending;
+            else { _sortColumn = column; _sortAscending = true; }
+
+            _list.ListViewItemSorter = new ListViewTextComparer(_sortColumn, _sortAscending);
+            _list.Sort();
+        }
+
+        /// <summary>Ordina le righe della ListView confrontando il testo visualizzato nella colonna indicata.</summary>
+        private class ListViewTextComparer : IComparer
+        {
+            private readonly int _column;
+            private readonly bool _ascending;
+
+            public ListViewTextComparer(int column, bool ascending)
+            {
+                _column = column;
+                _ascending = ascending;
+            }
+
+            public int Compare(object x, object y)
+            {
+                var itemX = (ListViewItem)x;
+                var itemY = (ListViewItem)y;
+                string textX = _column < itemX.SubItems.Count ? itemX.SubItems[_column].Text : "";
+                string textY = _column < itemY.SubItems.Count ? itemY.SubItems[_column].Text : "";
+                int result = string.Compare(textX, textY, StringComparison.CurrentCultureIgnoreCase);
+                return _ascending ? result : -result;
             }
         }
 
@@ -374,6 +550,12 @@ namespace RcloneMountManager
                     UpdateAutoStartRegistration();
                     RefreshList();
                 }
+                else
+                {
+                    // Annullato: RefreshList() non viene chiamata, quindi il ritorno del
+                    // focus all'elenco va richiesto esplicitamente qui.
+                    FocusListDeferred();
+                }
             }
         }
 
@@ -392,6 +574,10 @@ namespace RcloneMountManager
                     UpdateAutoStartRegistration();
                     RefreshList();
                 }
+                else
+                {
+                    FocusListDeferred();
+                }
             }
         }
 
@@ -404,13 +590,18 @@ namespace RcloneMountManager
             {
                 MessageBox.Show(this, Lang.Get("mainform.delete.mountactive"),
                     Lang.Get("mainform.delete.mountactive.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                FocusListDeferred();
                 return;
             }
 
             var confirm = MessageBox.Show(this,
                 Lang.Get("mainform.delete.confirm", m.Entry.DisplayName ?? m.RemoteName),
                 Lang.Get("mainform.delete.confirm.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (confirm != DialogResult.Yes) return;
+            if (confirm != DialogResult.Yes)
+            {
+                FocusListDeferred();
+                return;
+            }
 
             try
             {
@@ -419,6 +610,7 @@ namespace RcloneMountManager
                 {
                     MessageBox.Show(this, Lang.Get("mainform.delete.rclonefailed", result.StdErr),
                         Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    FocusListDeferred();
                     return; // non tocchiamo mounts.json se rclone non e' stato ripulito
                 }
             }
@@ -426,6 +618,7 @@ namespace RcloneMountManager
             {
                 MessageBox.Show(this, Lang.Get("mainform.delete.rclonefailed", ex.Message),
                     Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FocusListDeferred();
                 return;
             }
 
@@ -481,6 +674,12 @@ namespace RcloneMountManager
                 MessageBox.Show(this, Lang.Get("mainform.openpath.failed", m.Entry.MountPoint, ex.Message),
                     Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally
+            {
+                // Non passa mai da RefreshList() (non cambia nulla nei mount): il ritorno
+                // del focus all'elenco va richiesto esplicitamente qui.
+                FocusListDeferred();
+            }
         }
 
         private void MountSelected()
@@ -500,7 +699,10 @@ namespace RcloneMountManager
             if (m.Entry == null) return;
 
             if (!MountPointKind.IsDriveLetter(m.Entry.MountPoint) && !EnsureParentFolderExists(m.Entry.MountPoint))
+            {
+                FocusListDeferred();
                 return; // l'utente ha scelto Annulla, o la creazione della cartella e' fallita
+            }
 
             string args = BuildMountArgs(m.Entry);
             if (!string.IsNullOrEmpty(RcloneConfig.ConfigPath))
@@ -524,6 +726,7 @@ namespace RcloneMountManager
             {
                 MessageBox.Show(this, Lang.Get("mainform.mount.startfailed", ex.Message),
                     Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FocusListDeferred();
                 return;
             }
 

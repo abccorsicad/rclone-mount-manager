@@ -15,11 +15,18 @@ namespace RcloneMountManager
     /// AutoStartAtLogin di ciascuna voce (non serve una voce di registro per
     /// ogni mount). La chiave viene aggiunta se ALMENO un mount ha il flag
     /// attivo, rimossa se nessuno ce l'ha piu'.
+    ///
+    /// Il comando registrato include l'argomento "--autostart": serve al
+    /// programma stesso per distinguere "avviato da Windows al login" da
+    /// "avviato manualmente dall'utente" (doppio clic, collegamento...) — il
+    /// montaggio automatico dei mount flaggati deve scattare SOLO nel primo
+    /// caso, mai quando si apre semplicemente il programma a mano.
     /// </summary>
     public static class AutoStartManager
     {
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string ValueName = "RcloneMountManager";
+        public const string AutoStartArgument = "--autostart";
 
         public static void SetEnabled(bool enabled)
         {
@@ -31,7 +38,7 @@ namespace RcloneMountManager
 
                     if (enabled)
                     {
-                        key.SetValue(ValueName, "\"" + Application.ExecutablePath + "\"");
+                        key.SetValue(ValueName, "\"" + Application.ExecutablePath + "\" " + AutoStartArgument);
                     }
                     else if (key.GetValue(ValueName) != null)
                     {
