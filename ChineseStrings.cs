@@ -160,6 +160,7 @@ namespace RcloneMountManager
                 { "advparams.field.preset", "参数预设" },
                 { "advparams.field.vfsmode", "VFS 缓存模式" },
                 { "advparams.field.buffersize", "缓冲区大小（--buffer-size）" },
+                { "advparams.field.directio", "直接 I/O（--direct-io）" },
                 { "advparams.field.chunksize", "读取块大小（--vfs-read-chunk-size）" },
                 { "advparams.field.chunksizelimit", "读取块大小上限（--vfs-read-chunk-size-limit）" },
                 { "advparams.field.cachemaxsize", "缓存最大大小（--vfs-cache-max-size）" },

@@ -40,6 +40,7 @@ namespace RcloneMountManager
         public string VfsCacheMode;        // off | minimal | writes | full
         public bool NetworkMode;           // --network-mode (solo se MountKind = "drive")
         public string BufferSize;          // --buffer-size, es. "16M" oppure "0"
+        public bool DirectIO;              // --direct-io: bypassa la cache delle pagine, lettura/scrittura diretta
         public string VfsReadChunkSize;    // --vfs-read-chunk-size, es. "32M"
         public string VfsReadChunkSizeLimit; // --vfs-read-chunk-size-limit, es. "1G"
         public string VfsCacheMaxSize;     // --vfs-cache-max-size, es. "2G" oppure "off"
@@ -163,6 +164,7 @@ namespace RcloneMountManager
                     PresetName = GetStr(m, "PresetName"),
                     VfsCacheMode = GetStr(m, "VfsCacheMode"),
                     NetworkMode = GetBool(m, "NetworkMode"),
+                    DirectIO = GetBool(m, "DirectIO"),
                     BufferSize = GetStr(m, "BufferSize"),
                     VfsReadChunkSize = GetStr(m, "VfsReadChunkSize"),
                     VfsReadChunkSizeLimit = GetStr(m, "VfsReadChunkSizeLimit"),

@@ -88,6 +88,7 @@ namespace RcloneMountManager
         private readonly ComboBox _cboPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
         private readonly ComboBox _cboVfsMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         private readonly TextBox _txtBufferSize = new TextBox { Width = 100 };
+        private readonly CheckBox _chkDirectIO = new CheckBox { AutoSize = true };
         private readonly TextBox _txtVfsReadChunkSize = new TextBox { Width = 100 };
         private readonly TextBox _txtVfsReadChunkSizeLimit = new TextBox { Width = 100 };
         private readonly TextBox _txtVfsCacheMaxSize = new TextBox { Width = 100 };
@@ -186,6 +187,7 @@ namespace RcloneMountManager
             _lblOauthHint.Text = Lang.Get("mountedit.oauth.hint");
             _btnConfigure.Text = Lang.Get("mountedit.button.configure");
             _ftpExplicitTls.Text = Lang.Get("mountedit.ftp.explicittls");
+            _chkDirectIO.Text = Lang.Get("advparams.field.directio");
             _ftpNoCheckCert.Text = Lang.Get("mountedit.ftp.nocheckcert");
             _rbDriveLetter.Text = Lang.Get("mountedit.mount.driveletter");
             _rbFolder.Text = Lang.Get("mountedit.mount.folder");
@@ -511,6 +513,7 @@ namespace RcloneMountManager
             int presetIdx = _cboPreset.SelectedIndex;
             object vfsMode = _cboVfsMode.SelectedItem;
             string bufferSize = _txtBufferSize.Text;
+            bool directIO = _chkDirectIO.Checked;
             string chunkSize = _txtVfsReadChunkSize.Text;
             string chunkLimit = _txtVfsReadChunkSizeLimit.Text;
             string cacheMaxSize = _txtVfsCacheMaxSize.Text;
@@ -518,7 +521,7 @@ namespace RcloneMountManager
             string extraArgs = _txtExtraArgs.Text;
 
             using (var dlg = new MountAdvancedParamsForm(
-                _cboPreset, _cboVfsMode, _txtBufferSize, _txtVfsReadChunkSize,
+                _cboPreset, _cboVfsMode, _txtBufferSize, _chkDirectIO, _txtVfsReadChunkSize,
                 _txtVfsReadChunkSizeLimit, _txtVfsCacheMaxSize, _txtVfsCacheMaxAge, _txtExtraArgs,
                 _presets, _presetsJsonPath))
             {
@@ -530,6 +533,7 @@ namespace RcloneMountManager
                     _cboPreset.SelectedIndex = presetIdx;
                     _cboVfsMode.SelectedItem = vfsMode;
                     _txtBufferSize.Text = bufferSize;
+                    _chkDirectIO.Checked = directIO;
                     _txtVfsReadChunkSize.Text = chunkSize;
                     _txtVfsReadChunkSizeLimit.Text = chunkLimit;
                     _txtVfsCacheMaxSize.Text = cacheMaxSize;
@@ -562,11 +566,14 @@ namespace RcloneMountManager
                 if (string.IsNullOrEmpty(_txtVfsReadChunkSizeLimit.Text)) _txtVfsReadChunkSizeLimit.Text = preset.VfsReadChunkSizeLimit;
                 if (string.IsNullOrEmpty(_txtVfsCacheMaxSize.Text)) _txtVfsCacheMaxSize.Text = preset.VfsCacheMaxSize;
                 if (string.IsNullOrEmpty(_txtVfsCacheMaxAge.Text)) _txtVfsCacheMaxAge.Text = preset.VfsCacheMaxAge;
+                // DirectIO e' un bool: non c'e' un equivalente di "campo ancora vuoto", quindi
+                // per "Personalizza" lascia semplicemente il valore gia' presente sullo schermo.
             }
             else
             {
                 _cboVfsMode.SelectedItem = preset.VfsCacheMode;
                 _txtBufferSize.Text = preset.BufferSize;
+                _chkDirectIO.Checked = preset.DirectIO;
                 _txtVfsReadChunkSize.Text = preset.VfsReadChunkSize;
                 _txtVfsReadChunkSizeLimit.Text = preset.VfsReadChunkSizeLimit;
                 _txtVfsCacheMaxSize.Text = preset.VfsCacheMaxSize;
@@ -575,6 +582,7 @@ namespace RcloneMountManager
 
             _cboVfsMode.Enabled = preset.Editable;
             _txtBufferSize.Enabled = preset.Editable;
+            _chkDirectIO.Enabled = preset.Editable;
             _txtVfsReadChunkSize.Enabled = preset.Editable;
             _txtVfsReadChunkSizeLimit.Enabled = preset.Editable;
             _txtVfsCacheMaxSize.Enabled = preset.Editable;
@@ -594,6 +602,7 @@ namespace RcloneMountManager
             _cboPreset.SelectedIndex = presetIdx >= 0 ? presetIdx : _cboPreset.Items.Count - 1;
             if (!string.IsNullOrEmpty(e.VfsCacheMode)) _cboVfsMode.SelectedItem = e.VfsCacheMode;
             if (!string.IsNullOrEmpty(e.BufferSize)) _txtBufferSize.Text = e.BufferSize;
+            _chkDirectIO.Checked = e.DirectIO;
             if (!string.IsNullOrEmpty(e.VfsReadChunkSize)) _txtVfsReadChunkSize.Text = e.VfsReadChunkSize;
             if (!string.IsNullOrEmpty(e.VfsReadChunkSizeLimit)) _txtVfsReadChunkSizeLimit.Text = e.VfsReadChunkSizeLimit;
             if (!string.IsNullOrEmpty(e.VfsCacheMaxSize)) _txtVfsCacheMaxSize.Text = e.VfsCacheMaxSize;
@@ -725,6 +734,7 @@ namespace RcloneMountManager
                 VfsCacheMode = (string)_cboVfsMode.SelectedItem,
                 NetworkMode = _chkNetworkMode.Checked,
                 BufferSize = _txtBufferSize.Text.Trim(),
+                DirectIO = _chkDirectIO.Checked,
                 VfsReadChunkSize = _txtVfsReadChunkSize.Text.Trim(),
                 VfsReadChunkSizeLimit = _txtVfsReadChunkSizeLimit.Text.Trim(),
                 VfsCacheMaxSize = _txtVfsCacheMaxSize.Text.Trim(),

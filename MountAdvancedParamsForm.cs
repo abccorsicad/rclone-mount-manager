@@ -26,6 +26,7 @@ namespace RcloneMountManager
         private readonly ComboBox _cboPreset;
         private readonly ComboBox _cboVfsMode;
         private readonly TextBox _txtBufferSize;
+        private readonly CheckBox _chkDirectIO;
         private readonly TextBox _txtVfsReadChunkSize;
         private readonly TextBox _txtVfsReadChunkSizeLimit;
         private readonly TextBox _txtVfsCacheMaxSize;
@@ -38,7 +39,7 @@ namespace RcloneMountManager
         private readonly Button _btnCancel = new Button { DialogResult = DialogResult.Cancel, Width = 90 };
 
         public MountAdvancedParamsForm(
-            ComboBox cboPreset, ComboBox cboVfsMode, TextBox txtBufferSize,
+            ComboBox cboPreset, ComboBox cboVfsMode, TextBox txtBufferSize, CheckBox chkDirectIO,
             TextBox txtVfsReadChunkSize, TextBox txtVfsReadChunkSizeLimit,
             TextBox txtVfsCacheMaxSize, TextBox txtVfsCacheMaxAge, TextBox txtExtraArgs,
             List<MountPreset> presets, string presetsJsonPath)
@@ -47,6 +48,7 @@ namespace RcloneMountManager
             _cboPreset = cboPreset;
             _cboVfsMode = cboVfsMode;
             _txtBufferSize = txtBufferSize;
+            _chkDirectIO = chkDirectIO;
             _txtVfsReadChunkSize = txtVfsReadChunkSize;
             _txtVfsReadChunkSizeLimit = txtVfsReadChunkSizeLimit;
             _txtVfsCacheMaxSize = txtVfsCacheMaxSize;
@@ -56,7 +58,7 @@ namespace RcloneMountManager
 
             _sharedControls = new Control[]
             {
-                cboPreset, cboVfsMode, txtBufferSize, txtVfsReadChunkSize,
+                cboPreset, cboVfsMode, txtBufferSize, chkDirectIO, txtVfsReadChunkSize,
                 txtVfsReadChunkSizeLimit, txtVfsCacheMaxSize, txtVfsCacheMaxAge, txtExtraArgs
             };
 
@@ -86,6 +88,7 @@ namespace RcloneMountManager
 
             AddRow(layout, Lang.Get("advparams.field.vfsmode"), cboVfsMode);
             AddRow(layout, Lang.Get("advparams.field.buffersize"), txtBufferSize);
+            AddFullWidthRow(layout, chkDirectIO);
             AddRow(layout, Lang.Get("advparams.field.chunksize"), txtVfsReadChunkSize);
             AddRow(layout, Lang.Get("advparams.field.chunksizelimit"), txtVfsReadChunkSizeLimit);
             AddRow(layout, Lang.Get("advparams.field.cachemaxsize"), txtVfsCacheMaxSize);
@@ -168,6 +171,7 @@ namespace RcloneMountManager
             var preset = _presets[idx];
             preset.VfsCacheMode = (string)_cboVfsMode.SelectedItem;
             preset.BufferSize = _txtBufferSize.Text.Trim();
+            preset.DirectIO = _chkDirectIO.Checked;
             preset.VfsReadChunkSize = _txtVfsReadChunkSize.Text.Trim();
             preset.VfsReadChunkSizeLimit = _txtVfsReadChunkSizeLimit.Text.Trim();
             preset.VfsCacheMaxSize = _txtVfsCacheMaxSize.Text.Trim();
@@ -201,6 +205,7 @@ namespace RcloneMountManager
                     Editable = false,
                     VfsCacheMode = (string)_cboVfsMode.SelectedItem,
                     BufferSize = _txtBufferSize.Text.Trim(),
+                    DirectIO = _chkDirectIO.Checked,
                     VfsReadChunkSize = _txtVfsReadChunkSize.Text.Trim(),
                     VfsReadChunkSizeLimit = _txtVfsReadChunkSizeLimit.Text.Trim(),
                     VfsCacheMaxSize = _txtVfsCacheMaxSize.Text.Trim(),
@@ -247,6 +252,17 @@ namespace RcloneMountManager
             layout.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 6, 3, 3) }, 0, row);
             control.Margin = new Padding(3);
             layout.Controls.Add(control, 1, row);
+        }
+
+        /// <summary>Aggiunge un controllo su una riga propria, a piena larghezza (usato per il checkbox Direct I/O).</summary>
+        private static void AddFullWidthRow(TableLayoutPanel layout, Control control)
+        {
+            int row = layout.RowCount;
+            layout.RowCount++;
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            control.Margin = new Padding(3, 6, 3, 3);
+            layout.Controls.Add(control, 0, row);
+            layout.SetColumnSpan(control, 2);
         }
     }
 }

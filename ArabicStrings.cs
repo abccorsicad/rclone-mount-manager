@@ -160,6 +160,7 @@ namespace RcloneMountManager
                 { "advparams.field.preset", "إعداد مسبق للمعاملات" },
                 { "advparams.field.vfsmode", "وضع ذاكرة تخزين VFS المؤقتة" },
                 { "advparams.field.buffersize", "حجم المخزن المؤقت (--buffer-size)" },
+                { "advparams.field.directio", "الإدخال/الإخراج المباشر (--direct-io)" },
                 { "advparams.field.chunksize", "حجم كتلة القراءة (--vfs-read-chunk-size)" },
                 { "advparams.field.chunksizelimit", "حد حجم الكتلة (--vfs-read-chunk-size-limit)" },
                 { "advparams.field.cachemaxsize", "الحد الأقصى لحجم ذاكرة التخزين المؤقت (--vfs-cache-max-size)" },

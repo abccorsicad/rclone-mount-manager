@@ -160,6 +160,7 @@ namespace RcloneMountManager
                 { "advparams.field.preset", "Predefinição de parâmetros" },
                 { "advparams.field.vfsmode", "Modo de cache VFS" },
                 { "advparams.field.buffersize", "Tamanho do buffer (--buffer-size)" },
+                { "advparams.field.directio", "E/S direta (--direct-io)" },
                 { "advparams.field.chunksize", "Tamanho do bloco de leitura (--vfs-read-chunk-size)" },
                 { "advparams.field.chunksizelimit", "Limite do tamanho do bloco (--vfs-read-chunk-size-limit)" },
                 { "advparams.field.cachemaxsize", "Tamanho máx. da cache (--vfs-cache-max-size)" },

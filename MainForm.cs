@@ -834,6 +834,7 @@ namespace RcloneMountManager
 
             if (!string.IsNullOrEmpty(e.VfsCacheMode)) cmd += " --vfs-cache-mode " + e.VfsCacheMode;
             if (!string.IsNullOrEmpty(e.BufferSize)) cmd += " --buffer-size " + e.BufferSize;
+            if (e.DirectIO) cmd += " --direct-io";
             if (!string.IsNullOrEmpty(e.VfsReadChunkSize)) cmd += " --vfs-read-chunk-size " + e.VfsReadChunkSize;
             if (!string.IsNullOrEmpty(e.VfsReadChunkSizeLimit)) cmd += " --vfs-read-chunk-size-limit " + e.VfsReadChunkSizeLimit;
             if (!string.IsNullOrEmpty(e.VfsCacheMaxSize)) cmd += " --vfs-cache-max-size " + e.VfsCacheMaxSize;

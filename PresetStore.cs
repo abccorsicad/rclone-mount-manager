@@ -6,13 +6,14 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Web.Script.Serialization;
 
 namespace RcloneMountManager
 {
     /// <summary>
-    /// Una preimpostazione dei parametri VFS di rclone. Le 4 di base vengono
-    /// create al primo avvio in presets.json; il file puo' essere ampliato a
+    /// Una preimpostazione dei parametri VFS di rclone. Le preimpostazioni di base
+    /// vengono create al primo avvio in presets.json; il file puo' essere ampliato a
     /// mano (o da un futuro editor) con altre voci: l'elenco mostrato nella
     /// GUI e' sempre quello letto dal file, non una lista fissa nel codice.
     /// </summary>
@@ -26,11 +27,16 @@ namespace RcloneMountManager
         public string VfsReadChunkSizeLimit; // es. "1G" oppure "off"
         public string VfsCacheMaxSize;     // es. "1G" oppure "off"
         public string VfsCacheMaxAge;      // es. "5m" oppure "off"
+        public bool DirectIO;              // --direct-io: bypassa la cache delle pagine, lettura/scrittura diretta
     }
 
     public static class PresetStore
     {
         private const int SchemaVersion = 1;
+
+        /// <summary>Nome del preset "Scrittura diretta": usato sia per costruirlo sia
+        /// per riconoscerlo in fase di migrazione (vedi LoadOrCreateDefaults).</summary>
+        public const string DirectWritePresetName = "Scrittura diretta";
 
         public static List<MountPreset> LoadOrCreateDefaults(string jsonPath)
         {
@@ -69,9 +75,22 @@ namespace RcloneMountManager
                     VfsReadChunkSizeLimit = GetStr(p, "VfsReadChunkSizeLimit"),
                     VfsCacheMaxSize = GetStr(p, "VfsCacheMaxSize"),
                     VfsCacheMaxAge = GetStr(p, "VfsCacheMaxAge"),
+                    DirectIO = GetBool(p, "DirectIO"),
                 });
             }
-            return presets.Count > 0 ? presets : BuildDefaults();
+            if (presets.Count == 0) return BuildDefaults();
+
+            // Migrazione: chi ha gia' un presets.json da prima che questo preset
+            // esistesse non ce l'ha ancora. Lo inseriamo in testa (cosi' diventa il
+            // preset scelto di default per i mount nuovi, come per un'installazione
+            // pulita) e risalviamo, senza toccare le preimpostazioni gia' presenti.
+            if (!presets.Any(p => p.Name == DirectWritePresetName))
+            {
+                presets.Insert(0, BuildDirectWritePreset());
+                Save(jsonPath, presets);
+            }
+
+            return presets;
         }
 
         public static void Save(string jsonPath, List<MountPreset> presets)
@@ -86,13 +105,35 @@ namespace RcloneMountManager
         }
 
         /// <summary>
-        /// Le 4 preimpostazioni di base richieste: parametri di default,
-        /// minimo uso RAM, minimo uso disco, personalizza (libera).
+        /// "Scrittura diretta": --vfs-cache-mode off --direct-io --buffer-size 0.
+        /// E' la prima della lista, quindi e' il preset scelto di default sia
+        /// nella finestra Parametri avanzati sia per i mount configurati da zero.
+        /// </summary>
+        private static MountPreset BuildDirectWritePreset()
+        {
+            return new MountPreset
+            {
+                Name = DirectWritePresetName,
+                Editable = false,
+                VfsCacheMode = "off",
+                BufferSize = "0",
+                VfsReadChunkSize = "",
+                VfsReadChunkSizeLimit = "",
+                VfsCacheMaxSize = "",
+                VfsCacheMaxAge = "",
+                DirectIO = true,
+            };
+        }
+
+        /// <summary>
+        /// Le preimpostazioni di base: scrittura diretta (default), parametri di
+        /// default, minimo uso RAM, minimo uso disco, personalizza (libera).
         /// </summary>
         public static List<MountPreset> BuildDefaults()
         {
             return new List<MountPreset>
             {
+                BuildDirectWritePreset(),
                 new MountPreset
                 {
                     Name = "Parametri di default",
