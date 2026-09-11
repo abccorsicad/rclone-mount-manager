@@ -24,6 +24,12 @@ namespace RcloneMountManager
         private readonly string _presetsJsonPath;
         private readonly List<MountPreset> _presets;
         private readonly HashSet<string> _availableRemoteNames; // remote rclone non ancora configurati in mounts.json
+        // Pannello che contiene tutti i campi: serve tenerlo qui (non solo locale
+        // dentro BuildLayout) per poterne leggere la dimensione preferita alla
+        // fine del costruttore, quando tutta la visibilita' dei campi e' ormai
+        // decisa (es. il gruppo tipo cloud nascosto in Modifica), e ridimensionare
+        // la finestra di conseguenza (vedi FormSizing.FitToContent in fondo).
+        private FlowLayoutPanel _rootLayout;
         private bool _remoteConfiguredInRclone; // true se il remote esiste gia' in rclone (o e' appena stato creato)
 
         // --- sezione remote ---
@@ -72,30 +78,56 @@ namespace RcloneMountManager
         private readonly ComboBox _cboDriveLetter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
         private readonly TextBox _txtFolderPath = new TextBox { Width = 260, Text = @"C:\Mount\MioDisco" };
         private readonly Label _lblMountPoint = new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
-        // MaximumSize.Width limita la larghezza: oltre quella, il testo va a capo
-        // da solo e l'etichetta cresce in altezza (MaximumSize.Height=0 = nessun
-        // limite di altezza). Necessario perche' con 8 lingue la lunghezza del
-        // messaggio varia molto: una larghezza fissa qualunque sarebbe stata
-        // troppo stretta per certe lingue (e' il bug segnalato: testo tagliato).
+        // Larghezza fissa esplicita, altezza calcolata a mano misurando il testo reale
+        // (vedi RefreshMountPointWarning): affidarsi ad AutoSize+MaximumSize dentro una
+        // cella di TableLayoutPanel che occupa piu' colonne si e' rivelato inaffidabile
+        // (il testo restava troncato su una riga sola invece di andare a capo).
         private readonly Label _lblMountPointWarning = new Label
         {
-            AutoSize = true,
-            MaximumSize = new Size(440, 0),
+            AutoSize = false,
+            Width = 440,
+            Height = 0,
             ForeColor = Color.DarkOrange,
+            TextAlign = ContentAlignment.TopLeft,
             Visible = false,
         };
 
         private readonly ComboBox _cboPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        private readonly ComboBox _cboVfsMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
-        private readonly TextBox _txtBufferSize = new TextBox { Width = 100 };
-        private readonly CheckBox _chkDirectIO = new CheckBox { AutoSize = true };
-        private readonly TextBox _txtVfsReadChunkSize = new TextBox { Width = 100 };
-        private readonly TextBox _txtVfsReadChunkSizeLimit = new TextBox { Width = 100 };
-        private readonly TextBox _txtVfsCacheMaxSize = new TextBox { Width = 100 };
-        private readonly TextBox _txtVfsCacheMaxAge = new TextBox { Width = 100 };
+        private readonly Button _btnPersonalizza = new Button { Width = 130 };
+
+        // Voce speciale aggiunta in fondo all'elenco preset (vedi RefreshPresetList):
+        // non e' un preset vero salvato in presets.json. Compare selezionata quando
+        // il mount ha opzioni personalizzate (UsesPreset false), cosi' l'elenco non
+        // mostra mai un nome di preset fuorviante. "Salva come nuova" (nella finestra
+        // "Personalizza") non permette di usare questo stesso nome, per evitare
+        // l'ambiguita' con un preset vero chiamato cosi'.
+        public const string PersonalizedSentinelName = "Personalizzato";
+
+        // Opzioni attualmente in vigore per questo mount: quelle del preset scelto
+        // nell'elenco, oppure (se _usingCustomOptions e' true) quelle personalizzate
+        // impostate tramite "Personalizza", indipendenti da qualunque preset con nome.
+        private List<string> _selectedOptions = new List<string>();
+
+        // True se l'utente ha personalizzato i parametri tramite "Personalizza" (senza
+        // salvarli come nuovo preset con nome): in quel caso l'elenco preset mostra la
+        // voce speciale PersonalizedSentinelName, non un preset vero.
+        private bool _usingCustomOptions;
+
+        // Mostrata quando _usingCustomOptions e' true: rinforza visivamente il fatto
+        // che il mount non sta usando nessun preset con nome (la voce speciale
+        // nell'elenco lo dice gia', ma qui e' impossibile non notarlo).
+        private readonly Label _lblCustomOptionsNotice = new Label
+        {
+            AutoSize = true,
+            ForeColor = Color.DarkOrange,
+            Visible = false,
+        };
+
+        // Tipo di cloud "vero" del mount: in modifica il selettore e' nascosto (non si
+        // cambiano credenziali/tipo), quindi serve leggerlo da qui per preservarlo
+        // in TryAccept() (altrimenti finirebbe azzerato ad ogni modifica).
+        private string _existingCloudType = "";
         private readonly CheckBox _chkNetworkMode = new CheckBox { AutoSize = true };
-        private readonly Button _btnAdvancedParams = new Button { Width = 160 };
-        private readonly TextBox _txtExtraArgs = new TextBox { Width = 400 };
         private readonly TextBox _txtNotes = new TextBox { Multiline = true, Height = 50, Width = 400, ScrollBars = ScrollBars.Vertical };
         private readonly CheckBox _chkAutoStart = new CheckBox { AutoSize = true };
 
@@ -121,12 +153,12 @@ namespace RcloneMountManager
             StartPosition = FormStartPosition.CenterParent;
             AutoScroll = true;
             MinimumSize = new Size(540, 420);
-            ClientSize = new Size(560, 640);
             Font = new Font("Segoe UI", 9f);
 
             PopulateStaticLists();
             BuildLayout();
             WireEvents();
+            RefreshPresetList(); // popola subito l'elenco preset (mostra sempre tutti, nessun filtro)
 
             if (existing != null)
             {
@@ -145,8 +177,16 @@ namespace RcloneMountManager
 
             RefreshCloudFields();
             RefreshMountKind();
-            RefreshPresetFields();
+            RefreshSelectedOptions();
             UpdateOkEnabled();
+
+            // Dimensiona la finestra sul contenuto vero, ora che tutta la visibilita'
+            // dei campi e' decisa (es. il gruppo tipo cloud nascosto in Modifica
+            // rende la finestra piu' bassa che in Nuovo): stessa MinimumSize/
+            // AutoScroll di sempre, quindi restano identici il ridimensionamento
+            // manuale e l'eventuale comparsa della barra di scorrimento se il
+            // contenuto e' comunque piu' alto dello schermo disponibile.
+            FormSizing.FitToContent(this, _rootLayout);
         }
 
         // ---------------------------------------------------------------
@@ -177,23 +217,21 @@ namespace RcloneMountManager
                 _cboDriveLetter.Items.Add(letter);
             if (_cboDriveLetter.Items.Count > 0) _cboDriveLetter.SelectedIndex = 0;
 
-            _cboVfsMode.Items.AddRange(new object[] { "off", "minimal", "writes", "full" });
-
-            foreach (var p in _presets)
-                _cboPreset.Items.Add(p.Name);
-            if (_cboPreset.Items.Count > 0) _cboPreset.SelectedIndex = 0;
+            // L'elenco preset viene popolato una sola volta, subito dopo, da
+            // RefreshPresetList() nel costruttore: farlo anche qui duplicherebbe
+            // il lavoro (e senza la voce speciale "Personalizzato" che solo
+            // RefreshPresetList() aggiunge).
 
             _grpCloudType.Text = Lang.Get("mountedit.group.cloudtype");
             _lblOauthHint.Text = Lang.Get("mountedit.oauth.hint");
             _btnConfigure.Text = Lang.Get("mountedit.button.configure");
             _ftpExplicitTls.Text = Lang.Get("mountedit.ftp.explicittls");
-            _chkDirectIO.Text = Lang.Get("advparams.field.directio");
             _ftpNoCheckCert.Text = Lang.Get("mountedit.ftp.nocheckcert");
             _rbDriveLetter.Text = Lang.Get("mountedit.mount.driveletter");
             _rbFolder.Text = Lang.Get("mountedit.mount.folder");
             _lblMountPoint.Text = Lang.Get("mountedit.mount.driveletter");
             _chkNetworkMode.Text = Lang.Get("mountedit.mount.networkmode");
-            _btnAdvancedParams.Text = Lang.Get("mountedit.button.advancedparams");
+            _btnPersonalizza.Text = Lang.Get("mountedit.button.personalizza");
             _chkAutoStart.Text = Lang.Get("mountedit.mount.autostart");
             _btnOk.Text = Lang.Get("common.ok");
             _btnCancel.Text = Lang.Get("common.cancel");
@@ -259,9 +297,11 @@ namespace RcloneMountManager
 
             AddFullWidthRow(mountLayout, _chkNetworkMode);
 
-            var advancedRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-            advancedRow.Controls.Add(_btnAdvancedParams);
-            AddFullWidthRow(mountLayout, advancedRow);
+            var presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
+            presetRow.Controls.Add(_cboPreset);
+            presetRow.Controls.Add(_btnPersonalizza);
+            AddField(mountLayout, Lang.Get("mountedit.field.preset"), presetRow);
+            AddFullWidthRow(mountLayout, _lblCustomOptionsNotice);
 
             AddStackedField(mountLayout, Lang.Get("mountedit.field.notes"), _txtNotes);
             AddFullWidthRow(mountLayout, _chkAutoStart);
@@ -283,6 +323,7 @@ namespace RcloneMountManager
             root.Controls.Add(buttonRow);
 
             Controls.Add(root);
+            _rootLayout = root;
             AcceptButton = null; // evita OK accidentale con Invio nei campi testo
             CancelButton = _btnCancel;
         }
@@ -412,8 +453,8 @@ namespace RcloneMountManager
             _cboDriveLetter.SelectedIndexChanged += (s, e) => RefreshMountPointWarning();
             _txtFolderPath.TextChanged += (s, e) => RefreshMountPointWarning();
             _ftpExplicitTls.CheckedChanged += (s, e) => RefreshFtpTlsFields();
-            _cboPreset.SelectedIndexChanged += (s, e) => RefreshPresetFields();
-            _btnAdvancedParams.Click += (s, e) => OpenAdvancedParams();
+            _cboPreset.SelectedIndexChanged += (s, e) => RefreshSelectedOptions();
+            _btnPersonalizza.Click += (s, e) => OpenPersonalizza();
             _btnConfigure.Click += (s, e) => ConfigureInRclone();
             _btnOk.Click += (s, e) => TryAccept();
         }
@@ -495,52 +536,37 @@ namespace RcloneMountManager
                         mounted = false;
                     }
                 }
-                _lblMountPointWarning.Visible = mounted;
-                if (mounted) _lblMountPointWarning.Text = Lang.Get("mountedit.warning.driveinuse");
+                SetMountPointWarning(mounted ? Lang.Get("mountedit.warning.driveinuse") : null);
             }
             else
             {
                 string path = _txtFolderPath.Text.Trim();
                 bool exists = !string.IsNullOrEmpty(path) && Directory.Exists(path);
-                _lblMountPointWarning.Visible = exists;
-                if (exists) _lblMountPointWarning.Text = Lang.Get("mountedit.warning.folderexists");
+                SetMountPointWarning(exists ? Lang.Get("mountedit.warning.folderexists") : null);
             }
         }
 
-        private void OpenAdvancedParams()
+        /// <summary>
+        /// Imposta il testo dell'avviso e ne calcola l'altezza misurando il testo
+        /// vero (a questa larghezza, con lo stesso font), invece di affidarsi al
+        /// ridimensionamento automatico di WinForms: garantisce che il testo vada
+        /// sempre a capo per intero, qualunque sia la sua lunghezza nelle 8 lingue.
+        /// </summary>
+        private void SetMountPointWarning(string text)
         {
-            // snapshot per poter ripristinare tutto se l'utente preme Annulla
-            int presetIdx = _cboPreset.SelectedIndex;
-            object vfsMode = _cboVfsMode.SelectedItem;
-            string bufferSize = _txtBufferSize.Text;
-            bool directIO = _chkDirectIO.Checked;
-            string chunkSize = _txtVfsReadChunkSize.Text;
-            string chunkLimit = _txtVfsReadChunkSizeLimit.Text;
-            string cacheMaxSize = _txtVfsCacheMaxSize.Text;
-            string cacheMaxAge = _txtVfsCacheMaxAge.Text;
-            string extraArgs = _txtExtraArgs.Text;
-
-            using (var dlg = new MountAdvancedParamsForm(
-                _cboPreset, _cboVfsMode, _txtBufferSize, _chkDirectIO, _txtVfsReadChunkSize,
-                _txtVfsReadChunkSizeLimit, _txtVfsCacheMaxSize, _txtVfsCacheMaxAge, _txtExtraArgs,
-                _presets, _presetsJsonPath))
+            if (string.IsNullOrEmpty(text))
             {
-                var result = dlg.ShowDialog(this);
-                dlg.DetachSharedControls(); // i controlli appartengono a questo form, non al dialog
-
-                if (result != DialogResult.OK)
-                {
-                    _cboPreset.SelectedIndex = presetIdx;
-                    _cboVfsMode.SelectedItem = vfsMode;
-                    _txtBufferSize.Text = bufferSize;
-                    _chkDirectIO.Checked = directIO;
-                    _txtVfsReadChunkSize.Text = chunkSize;
-                    _txtVfsReadChunkSizeLimit.Text = chunkLimit;
-                    _txtVfsCacheMaxSize.Text = cacheMaxSize;
-                    _txtVfsCacheMaxAge.Text = cacheMaxAge;
-                    _txtExtraArgs.Text = extraArgs;
-                }
+                _lblMountPointWarning.Visible = false;
+                _lblMountPointWarning.Text = "";
+                _lblMountPointWarning.Height = 0;
+                return;
             }
+
+            _lblMountPointWarning.Text = text;
+            var measured = TextRenderer.MeasureText(text, _lblMountPointWarning.Font,
+                new Size(_lblMountPointWarning.Width, int.MaxValue), TextFormatFlags.WordBreak);
+            _lblMountPointWarning.Height = measured.Height + 4;
+            _lblMountPointWarning.Visible = true;
         }
 
         private void RefreshFtpTlsFields()
@@ -549,44 +575,95 @@ namespace RcloneMountManager
             if (!_ftpExplicitTls.Checked) _ftpNoCheckCert.Checked = false;
         }
 
-        private void RefreshPresetFields()
+        /// <summary>
+        /// Ripopola l'elenco a discesa dei preset con TUTTI quelli disponibili,
+        /// senza alcun filtro per tipo di cloud: l'utente decide da solo quale
+        /// preset usare, anche se pensato per un provider diverso (es. puo'
+        /// scegliere "OneDrive — ottimizzato" anche per un mount Dropbox).
+        /// </summary>
+        private void RefreshPresetList()
         {
-            int idx = _cboPreset.SelectedIndex;
-            if (idx < 0 || idx >= _presets.Count) return;
-            var preset = _presets[idx];
+            string previouslySelected = _cboPreset.SelectedItem as string;
 
-            if (preset.Editable)
+            _cboPreset.Items.Clear();
+            foreach (var p in _presets)
+                _cboPreset.Items.Add(p.Name);
+            _cboPreset.Items.Add(PersonalizedSentinelName);
+
+            if (previouslySelected != null && _cboPreset.Items.Contains(previouslySelected))
+                _cboPreset.SelectedItem = previouslySelected;
+            else if (_cboPreset.Items.Count > 0)
+                _cboPreset.SelectedIndex = 0;
+        }
+
+        /// <summary>
+        /// Aggiorna l'elenco interno delle opzioni in base al preset appena scelto,
+        /// leggendole da presets.json. Scegliere un preset dall'elenco annulla
+        /// qualunque personalizzazione precedente fatta con "Personalizza".
+        /// </summary>
+        private void RefreshSelectedOptions()
+        {
+            string selected = _cboPreset.SelectedItem as string;
+
+            if (selected == PersonalizedSentinelName)
             {
-                // "Personalizza": non sovrascrivere i valori gia' visualizzati (arrivati da una
-                // preimpostazione fissa scelta prima); usa i default del preset SOLO se un campo
-                // e' ancora vuoto (es. primissimo avvio con "Personalizza" come voce iniziale).
-                if (_cboVfsMode.SelectedItem == null) _cboVfsMode.SelectedItem = preset.VfsCacheMode;
-                if (string.IsNullOrEmpty(_txtBufferSize.Text)) _txtBufferSize.Text = preset.BufferSize;
-                if (string.IsNullOrEmpty(_txtVfsReadChunkSize.Text)) _txtVfsReadChunkSize.Text = preset.VfsReadChunkSize;
-                if (string.IsNullOrEmpty(_txtVfsReadChunkSizeLimit.Text)) _txtVfsReadChunkSizeLimit.Text = preset.VfsReadChunkSizeLimit;
-                if (string.IsNullOrEmpty(_txtVfsCacheMaxSize.Text)) _txtVfsCacheMaxSize.Text = preset.VfsCacheMaxSize;
-                if (string.IsNullOrEmpty(_txtVfsCacheMaxAge.Text)) _txtVfsCacheMaxAge.Text = preset.VfsCacheMaxAge;
-                // DirectIO e' un bool: non c'e' un equivalente di "campo ancora vuoto", quindi
-                // per "Personalizza" lascia semplicemente il valore gia' presente sullo schermo.
-            }
-            else
-            {
-                _cboVfsMode.SelectedItem = preset.VfsCacheMode;
-                _txtBufferSize.Text = preset.BufferSize;
-                _chkDirectIO.Checked = preset.DirectIO;
-                _txtVfsReadChunkSize.Text = preset.VfsReadChunkSize;
-                _txtVfsReadChunkSizeLimit.Text = preset.VfsReadChunkSizeLimit;
-                _txtVfsCacheMaxSize.Text = preset.VfsCacheMaxSize;
-                _txtVfsCacheMaxAge.Text = preset.VfsCacheMaxAge;
+                // La voce speciale non e' un preset da cui copiare valori: selezionarla
+                // (che sia l'utente a mano, o il programma dopo "Personalizza"/al
+                // caricamento di un mount con opzioni personalizzate) non deve MAI
+                // azzerare _selectedOptions gia' impostato altrove, altrimenti si
+                // perderebbero proprio le impostazioni che questa voce rappresenta.
+                _usingCustomOptions = true;
+                RefreshCustomOptionsNotice();
+                return;
             }
 
-            _cboVfsMode.Enabled = preset.Editable;
-            _txtBufferSize.Enabled = preset.Editable;
-            _chkDirectIO.Enabled = preset.Editable;
-            _txtVfsReadChunkSize.Enabled = preset.Editable;
-            _txtVfsReadChunkSizeLimit.Enabled = preset.Editable;
-            _txtVfsCacheMaxSize.Enabled = preset.Editable;
-            _txtVfsCacheMaxAge.Enabled = preset.Editable;
+            var preset = _presets.FirstOrDefault(p => p.Name == selected);
+            _selectedOptions = preset != null && preset.Options != null
+                ? new List<string>(preset.Options)
+                : new List<string>();
+            _usingCustomOptions = false;
+            RefreshCustomOptionsNotice();
+        }
+
+        private void RefreshCustomOptionsNotice()
+        {
+            _lblCustomOptionsNotice.Visible = _usingCustomOptions;
+            if (_usingCustomOptions) _lblCustomOptionsNotice.Text = Lang.Get("mountedit.customoptions.notice");
+        }
+
+        /// <summary>
+        /// Apre l'editor avanzato (tabella libera parametro/valore) partendo dalle
+        /// opzioni attualmente in vigore. Se si conferma con OK, quelle diventano
+        /// le opzioni personalizzate del mount (non piu' legate a nessun preset con
+        /// nome); se si usa "Salva come nuova", diventano anche un preset vero e
+        /// proprio in presets.json, e il mount torna a "usa un preset" su quello.
+        /// </summary>
+        private void OpenPersonalizza()
+        {
+            using (var dlg = new MountAdvancedParamsForm(_selectedOptions, _presets, _presetsJsonPath))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                if (!string.IsNullOrEmpty(dlg.SavedAsPresetName))
+                {
+                    // Salvato come nuovo preset: l'elenco a discesa lo mostra e lo
+                    // seleziona, il mount torna a "usa un preset" su quello.
+                    RefreshPresetList();
+                    if (_cboPreset.Items.Contains(dlg.SavedAsPresetName))
+                        _cboPreset.SelectedItem = dlg.SavedAsPresetName; // fa scattare RefreshSelectedOptions()
+                }
+                else
+                {
+                    // Opzioni personalizzate senza nome: si imposta lo stato PRIMA di
+                    // selezionare la voce speciale, cosi' RefreshSelectedOptions() (che
+                    // scatta selezionandola) trova gia' tutto pronto e non lo tocca.
+                    _selectedOptions = dlg.ResultOptions ?? new List<string>();
+                    _usingCustomOptions = true;
+                    if (_cboPreset.Items.Contains(PersonalizedSentinelName))
+                        _cboPreset.SelectedItem = PersonalizedSentinelName;
+                    RefreshCustomOptionsNotice();
+                }
+            }
         }
 
         private void FillFromExisting(MountEntry e)
@@ -598,18 +675,31 @@ namespace RcloneMountManager
             if (e.MountKind == "folder") _txtFolderPath.Text = e.MountPoint;
             else if (_cboDriveLetter.Items.Contains(e.MountPoint)) _cboDriveLetter.SelectedItem = e.MountPoint;
 
-            int presetIdx = _presets.FindIndex(p => p.Name == e.PresetName);
-            _cboPreset.SelectedIndex = presetIdx >= 0 ? presetIdx : _cboPreset.Items.Count - 1;
-            if (!string.IsNullOrEmpty(e.VfsCacheMode)) _cboVfsMode.SelectedItem = e.VfsCacheMode;
-            if (!string.IsNullOrEmpty(e.BufferSize)) _txtBufferSize.Text = e.BufferSize;
-            _chkDirectIO.Checked = e.DirectIO;
-            if (!string.IsNullOrEmpty(e.VfsReadChunkSize)) _txtVfsReadChunkSize.Text = e.VfsReadChunkSize;
-            if (!string.IsNullOrEmpty(e.VfsReadChunkSizeLimit)) _txtVfsReadChunkSizeLimit.Text = e.VfsReadChunkSizeLimit;
-            if (!string.IsNullOrEmpty(e.VfsCacheMaxSize)) _txtVfsCacheMaxSize.Text = e.VfsCacheMaxSize;
-            if (!string.IsNullOrEmpty(e.VfsCacheMaxAge)) _txtVfsCacheMaxAge.Text = e.VfsCacheMaxAge;
+            _existingCloudType = e.CloudType ?? "";
+            if (e.UsesPreset && !string.IsNullOrEmpty(e.PresetName) && _cboPreset.Items.Contains(e.PresetName))
+            {
+                _cboPreset.SelectedItem = e.PresetName; // fa scattare RefreshSelectedOptions()
+            }
+            else if (!e.UsesPreset && e.Options != null)
+            {
+                // Mount con opzioni personalizzate: si imposta lo stato PRIMA di
+                // selezionare la voce speciale "Personalizzato", cosi' non si perdono
+                // (RefreshSelectedOptions(), che scatta selezionandola, le lascia stare).
+                _selectedOptions = new List<string>(e.Options);
+                _usingCustomOptions = true;
+                if (_cboPreset.Items.Contains(PersonalizedSentinelName))
+                    _cboPreset.SelectedItem = PersonalizedSentinelName;
+                RefreshCustomOptionsNotice();
+            }
+            else
+            {
+                // Il preset che usava non esiste piu' in presets.json: si mostra il primo
+                // preset disponibile come riferimento provvisorio, senza alterare nulla
+                // finche' non si preme OK.
+                if (_cboPreset.Items.Count > 0) _cboPreset.SelectedIndex = 0;
+            }
 
             _chkNetworkMode.Checked = e.NetworkMode;
-            _txtExtraArgs.Text = e.ExtraArgs;
             _txtNotes.Text = e.Notes;
             _chkAutoStart.Checked = e.AutoStartAtLogin;
         }
@@ -727,21 +817,19 @@ namespace RcloneMountManager
             {
                 RemoteName = remoteName,
                 DisplayName = string.IsNullOrWhiteSpace(_txtDisplayName.Text) ? remoteName : _txtDisplayName.Text.Trim(),
-                CloudType = _grpCloudType.Visible && item != null ? item.Value : "",
+                CloudType = _grpCloudType.Visible && item != null ? item.Value : _existingCloudType,
                 MountKind = isDrive ? "drive" : "folder",
                 MountPoint = mountPoint,
-                PresetName = presetName,
-                VfsCacheMode = (string)_cboVfsMode.SelectedItem,
                 NetworkMode = _chkNetworkMode.Checked,
-                BufferSize = _txtBufferSize.Text.Trim(),
-                DirectIO = _chkDirectIO.Checked,
-                VfsReadChunkSize = _txtVfsReadChunkSize.Text.Trim(),
-                VfsReadChunkSizeLimit = _txtVfsReadChunkSizeLimit.Text.Trim(),
-                VfsCacheMaxSize = _txtVfsCacheMaxSize.Text.Trim(),
-                VfsCacheMaxAge = _txtVfsCacheMaxAge.Text.Trim(),
-                ExtraArgs = _txtExtraArgs.Text.Trim(),
                 Notes = _txtNotes.Text.Trim(),
                 AutoStartAtLogin = _chkAutoStart.Checked,
+                // Se le opzioni sono state personalizzate con "Personalizza" (senza
+                // salvarle come nuovo preset con nome), si salva l'elenco libero; se
+                // invece e' selezionato un preset dell'elenco, si salva solo il suo nome:
+                // le opzioni si leggono da presets.json al momento del montaggio.
+                UsesPreset = !_usingCustomOptions,
+                PresetName = !_usingCustomOptions ? presetName : null,
+                Options = _usingCustomOptions ? _selectedOptions : null,
             };
 
             DialogResult = DialogResult.OK;

@@ -3,13 +3,18 @@
 // Licensed under the GNU General Public License v3.0 (see LICENSE.txt)
 
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 
 namespace RcloneMountManager
 {
+    /// <summary>
+    /// Mostra il contenuto testuale di un file di licenza locale. Generico
+    /// apposta: lo stesso visualizzatore serve sia per la licenza del programma
+    /// (LICENSE.txt accanto all'eseguibile) sia per quella di WinFsp (nella sua
+    /// cartella di installazione) — cambia solo il titolo e il percorso passati.
+    /// </summary>
     public class LicenseViewerForm : Form
     {
         private readonly TextBox _txtLicense = new TextBox
@@ -22,10 +27,10 @@ namespace RcloneMountManager
             WordWrap = true,
         };
 
-        public LicenseViewerForm()
+        public LicenseViewerForm(string title, string filePath)
         {
             AppIcon.Apply(this);
-            Text = Lang.Get("license.title");
+            Text = title;
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;
             MinimizeBox = false;
@@ -34,7 +39,7 @@ namespace RcloneMountManager
             MinimumSize = new Size(480, 360);
             ClientSize = new Size(640, 480);
 
-            _txtLicense.Text = LoadLicenseText();
+            _txtLicense.Text = LoadLicenseText(filePath);
 
             var bottomPanel = new FlowLayoutPanel
             {
@@ -43,17 +48,8 @@ namespace RcloneMountManager
                 Padding = new Padding(12),
                 Height = 46,
             };
-
             var btnClose = new Button { Text = Lang.Get("common.close"), Width = 90, DialogResult = DialogResult.OK };
-            var btnWinFsp = new Button { Text = Lang.Get("license.button.winfsp"), Width = 140 };
-            var btnRclone = new Button { Text = Lang.Get("license.button.rclone"), Width = 140 };
-
-            btnRclone.Click += (s, e) => OpenUrl("https://rclone.org");
-            btnWinFsp.Click += (s, e) => OpenUrl("https://winfsp.dev");
-
             bottomPanel.Controls.Add(btnClose);
-            bottomPanel.Controls.Add(btnWinFsp);
-            bottomPanel.Controls.Add(btnRclone);
 
             Controls.Add(_txtLicense);
             Controls.Add(bottomPanel);
@@ -62,28 +58,15 @@ namespace RcloneMountManager
             CancelButton = btnClose;
         }
 
-        private static string LoadLicenseText()
+        private static string LoadLicenseText(string filePath)
         {
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "LICENSE.txt");
             try
             {
-                return File.Exists(path) ? File.ReadAllText(path) : Lang.Get("license.notfound");
+                return File.Exists(filePath) ? File.ReadAllText(filePath) : Lang.Get("license.notfound", filePath);
             }
             catch (Exception ex)
             {
                 return Lang.Get("license.loaderror", ex.Message);
-            }
-        }
-
-        private static void OpenUrl(string url)
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-            }
-            catch
-            {
-                // Se non riesce ad aprire il browser, non e' un'operazione critica: ignoriamo in silenzio.
             }
         }
     }

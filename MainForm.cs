@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -26,11 +27,22 @@ namespace RcloneMountManager
             MultiSelect = false,
         };
 
+        // Aggiorna l'elenco ogni 5 secondi mentre il programma e' in esecuzione,
+        // cosi' lo stato "Montato" non resta congelato al valore dell'ultima
+        // azione manuale (Monta/Smonta/...).
+        private readonly System.Windows.Forms.Timer _refreshTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+
         // Processi rclone mount rilevati REALMENTE in esecuzione (via WMI), rilevati
         // ad ogni aggiornamento dell'elenco: cosi' lo stato riflette la realta' anche
         // per mount avviati da un'istanza precedente del programma o da uno script.
         private readonly Dictionary<string, int> _runningProcesses =
             new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        // Riga di comando completa dei processi rclone attivi (via WMI), da cui si
+        // estrae la porta --rc al bisogno (vedi ProcessDetector.ExtractRcPort):
+        // niente da salvare, se il processo non c'e' piu' semplicemente non compare.
+        private readonly Dictionary<string, string> _runningCommandLines =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         private const int MountTimeoutSeconds = 20;
 
@@ -44,6 +56,7 @@ namespace RcloneMountManager
         private readonly Button _btnOpenPath = new Button();
         private readonly Button _btnRcloneGui = new Button();
         private readonly Button _btnUnmountAll = new Button();
+        private readonly Button _btnTransfers = new Button();
 
         public MainForm(Settings settings, bool isAutoStart)
         {
@@ -75,10 +88,15 @@ namespace RcloneMountManager
                 // programma al login (vedi Program.cs/AutoStartManager), mai quando si
                 // apre semplicemente il programma a mano.
                 if (_isAutoStart) AutoMountFlaggedEntries();
+
+                _refreshTimer.Tick += (s2, e2) => RefreshList();
+                _refreshTimer.Start();
             };
+            FormClosed += (s, e) => _refreshTimer.Stop();
             _list.SelectedIndexChanged += (s, e) => UpdateButtonState();
             _list.ColumnClick += (s, e) => SortByColumn(e.Column);
             _list.DoubleClick += (s, e) => { if (_btnMount.Enabled) MountSelected(); };
+            BuildListContextMenu();
         }
 
         // ---------------------------------------------------------------
@@ -105,7 +123,7 @@ namespace RcloneMountManager
             mSettings.Click += (s, e) => ChangeRclonePath();
             mDependencies.Click += (s, e) => CheckDependencies(true);
             mExit.Click += (s, e) => Close();
-            mAbout.Click += (s, e) => { using (var dlg = new AboutForm()) dlg.ShowDialog(this); };
+            mAbout.Click += (s, e) => { using (var dlg = new AboutForm(_settings.RcloneExePath)) dlg.ShowDialog(this); };
 
             mFile.DropDownItems.Add(mImport);
             mFile.DropDownItems.Add(mExport);
@@ -231,6 +249,7 @@ namespace RcloneMountManager
             _btnOpenPath.Text = Lang.Get("mainform.button.openpath");
             _btnRcloneGui.Text = Lang.Get("mainform.button.rclonegui");
             _btnUnmountAll.Text = Lang.Get("mainform.button.unmountall");
+            _btnTransfers.Text = Lang.Get("mainform.button.transfers");
 
             // Gruppo 1: riga 1 = Nuovo / Config. Browser — riga 2 = Modifica / Elimina
             var group1 = BuildButtonGroup(_btnNew, _btnRcloneGui, _btnEdit, _btnDelete);
@@ -238,8 +257,14 @@ namespace RcloneMountManager
             var group2 = BuildButtonGroup(_btnMount, _btnUnmount, _btnOpenPath, _btnUnmountAll);
             group2.Margin = new Padding(24, 0, 0, 0);
 
+            // Terzo gruppo: un solo pulsante, alto quanto i due gruppi 2x2 per coerenza visiva.
+            _btnTransfers.Width = 170;
+            _btnTransfers.Height = 60;
+            _btnTransfers.Margin = new Padding(24, 0, 0, 0);
+
             panel.Controls.Add(group1);
             panel.Controls.Add(group2);
+            panel.Controls.Add(_btnTransfers);
 
             _btnNew.Click += (s, e) => CreateNew();
             _btnMount.Click += (s, e) => MountSelected();
@@ -249,6 +274,7 @@ namespace RcloneMountManager
             _btnOpenPath.Click += (s, e) => OpenSelectedPath();
             _btnRcloneGui.Click += (s, e) => OpenRcloneGui();
             _btnUnmountAll.Click += (s, e) => UnmountAll();
+            _btnTransfers.Click += (s, e) => ShowTransfers();
             Controls.Add(panel);
         }
 
@@ -301,7 +327,11 @@ namespace RcloneMountManager
                 return;
             }
 
-            var confirm = MessageBox.Show(this, Lang.Get("mainform.unmountall.confirm", processes.Count),
+            string confirmMessage = Lang.Get("mainform.unmountall.confirm", processes.Count);
+            if (AnyRunningMountHasPendingTransfers())
+                confirmMessage += "\n\n" + Lang.Get("mainform.unmountall.pendingwarning");
+
+            var confirm = MessageBox.Show(this, confirmMessage,
                 Lang.Get("mainform.button.unmountall"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (confirm != DialogResult.Yes)
             {
@@ -366,12 +396,18 @@ namespace RcloneMountManager
 
         private void RefreshList()
         {
-            // Cattura la selezione corrente PRIMA di ricostruire l'elenco (gli
-            // elementi vengono ricreati da zero, quindi la selezione andrebbe
-            // altrimenti persa ad ogni Monta/Smonta/Modifica).
-            var selected = SelectedModel;
-            string previouslySelectedRemote = selected != null ? selected.RemoteName : null;
-
+            // Aggiorna le righe ESISTENTI sul posto, senza mai svuotare l'elenco
+            // (niente _list.Items.Clear()): svuotare e ricostruire da zero, anche
+            // provando poi a "riparare" scroll e selezione per assomiglianza col
+            // RemoteName, resta comunque disturbante — es. se non c'e' nessuna
+            // selezione ancora (l'utente sta solo scorrendo per scegliere cosa
+            // cliccare), non c'e' nulla da "restaurare" e l'elenco tornerebbe
+            // comunque in cima ad ogni refresh automatico a 5s, rendendo impossibile
+            // scorrere con calma un elenco lungo. Aggiornando invece il testo delle
+            // righe che esistono gia' (stesso oggetto ListViewItem, mai ricreato),
+            // WinForms non tocca ne' lo scroll ne' la selezione da solo, in nessun
+            // caso: e' l'unica soluzione davvero robusta, non un aggiustamento
+            // a posteriori.
             try
             {
                 _current = MountStore.GetAll(_settings.RcloneExePath, _settings.ResolvedMountsJsonPath());
@@ -385,8 +421,18 @@ namespace RcloneMountManager
 
             DetectRunningProcesses();
 
-            _list.Items.Clear();
-            ListViewItem itemToReselect = null;
+            // Mappa RemoteName -> riga gia' presente nell'elenco, per poterla
+            // aggiornare invece di ricrearla.
+            var existingByRemote = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (ListViewItem existingItem in _list.Items)
+            {
+                var existingModel = existingItem.Tag as MountViewModel;
+                if (existingModel != null && !existingByRemote.ContainsKey(existingModel.RemoteName))
+                    existingByRemote[existingModel.RemoteName] = existingItem;
+            }
+
+            var stillPresent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var m in _current)
             {
                 bool running = _runningProcesses.ContainsKey(m.RemoteName);
@@ -396,35 +442,57 @@ namespace RcloneMountManager
 
                 string displayName = m.Entry != null ? m.Entry.DisplayName : m.RemoteName;
                 string mountPoint = m.Entry != null ? m.Entry.MountPoint : "-";
+                string remoteType = string.IsNullOrEmpty(m.RemoteType) ? "-" : m.RemoteType;
+                string runningText = running ? Lang.Get("common.yes") : Lang.Get("common.no");
 
-                var item = new ListViewItem(new[]
+                stillPresent.Add(m.RemoteName);
+
+                ListViewItem item;
+                if (existingByRemote.TryGetValue(m.RemoteName, out item))
                 {
-                    displayName,
-                    m.RemoteName,
-                    string.IsNullOrEmpty(m.RemoteType) ? "-" : m.RemoteType,
-                    mountPoint,
-                    stato,
-                    running ? Lang.Get("common.yes") : Lang.Get("common.no"),
-                });
-                item.Tag = m;
-                _list.Items.Add(item);
+                    // Riga gia' presente: si tocca solo il testo delle celle che sono
+                    // davvero cambiate, mai l'oggetto ListViewItem in se' (che e'
+                    // quello che porta con se' selezione ed evidenziazione).
+                    SetSubItemText(item, 0, displayName);
+                    SetSubItemText(item, 1, m.RemoteName);
+                    SetSubItemText(item, 2, remoteType);
+                    SetSubItemText(item, 3, mountPoint);
+                    SetSubItemText(item, 4, stato);
+                    SetSubItemText(item, 5, runningText);
+                    item.Tag = m; // dati aggiornati (es. Entry.Active) per chi li legge da qui in seguito
+                }
+                else
+                {
+                    // Mount comparso da quando l'elenco e' stato letto l'ultima volta:
+                    // si aggiunge una riga nuova, senza toccare le altre gia' presenti.
+                    item = new ListViewItem(new[] { displayName, m.RemoteName, remoteType, mountPoint, stato, runningText });
+                    item.Tag = m;
+                    _list.Items.Add(item);
+                }
+            }
 
-                if (previouslySelectedRemote != null &&
-                    string.Equals(m.RemoteName, previouslySelectedRemote, StringComparison.OrdinalIgnoreCase))
-                    itemToReselect = item;
+            // Rimuove SOLO le righe di mount che non esistono piu' (es. eliminati):
+            // si scorre all'indietro per poter togliere elementi dall'elenco senza
+            // sbagliare gli indici di quelli ancora da esaminare.
+            for (int i = _list.Items.Count - 1; i >= 0; i--)
+            {
+                var model = _list.Items[i].Tag as MountViewModel;
+                if (model != null && !stillPresent.Contains(model.RemoteName))
+                    _list.Items.RemoveAt(i);
             }
 
             if (_sortColumn >= 0) _list.Sort(); // riapplica l'ordinamento scelto dall'utente anche dopo un aggiornamento
 
-            if (itemToReselect != null)
-            {
-                itemToReselect.Selected = true;
-                itemToReselect.Focused = true;
-                itemToReselect.EnsureVisible();
-                FocusListDeferred();
-            }
-
             UpdateButtonState();
+        }
+
+        /// <summary>Aggiorna il testo di una singola cella solo se e' davvero cambiato
+        /// (evita scritture superflue sulla stessa riga ad ogni refresh a 5s, quando
+        /// il piu' delle volte nulla e' davvero cambiato per quel mount).</summary>
+        private static void SetSubItemText(ListViewItem item, int index, string newText)
+        {
+            if (item.SubItems[index].Text != newText)
+                item.SubItems[index].Text = newText;
         }
 
         /// <summary>
@@ -441,6 +509,64 @@ namespace RcloneMountManager
         }
 
         /// <summary>
+        /// Legge la porta --rc direttamente dalla riga di comando del processo
+        /// rclone attivo per questo mount (WMI, gia' raccolta in
+        /// DetectRunningProcesses): niente da salvare, sempre aggiornata, e mai
+        /// obsoleta dopo un riavvio del programma o una chiusura non pulita.
+        /// </summary>
+        private int? GetRcPortForRunningMount(string remoteName)
+        {
+            string commandLine;
+            if (!_runningCommandLines.TryGetValue(remoteName, out commandLine)) return null;
+            return ProcessDetector.ExtractRcPort(commandLine);
+        }
+
+        private List<MountPreset> LoadPresets()
+        {
+            return PresetStore.LoadOrCreateDefaults(_settings.ResolvedPresetsJsonPath());
+        }
+
+        /// <summary>True se il mount usa una cache VFS attiva (non "off"/vuota): usato
+        /// solo per decidere se ha senso interrogare vfs/stats prima di smontare
+        /// (avviso "trasferimenti in coda") — --rc si avvia sempre, a prescindere
+        /// dalla cache (vedi PerformMount), quindi qui non c'entra piu' quella scelta.
+        /// Risolve le opzioni (preset o personalizzate) al momento della chiamata.</summary>
+        private bool IsCacheActive(MountEntry e)
+        {
+            var options = MountStore.ResolveOptions(e, LoadPresets());
+            return IsCacheActiveOptions(options);
+        }
+
+        /// <summary>Stessa logica di IsCacheActive, ma su un elenco di opzioni gia' risolto
+        /// (evita di rileggere presets.json quando lo si e' gia' fatto poco prima).</summary>
+        private static bool IsCacheActiveOptions(List<string> options)
+        {
+            if (options == null) return false; // non risolvibile: nessuna coda da interrogare comunque
+            string mode = FindOptionValue(options, "--vfs-cache-mode");
+            if (mode == null) return false; // rclone stesso usa "off" come default se non specificato
+            return !string.Equals(mode.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Cerca un flag nell'elenco di opzioni (formato libero "--flag valore" o
+        /// "--flag" senza valore) e ne ritorna il valore. Null se il flag non c'e'
+        /// affatto, stringa vuota se c'e' ma senza valore (es. --direct-io).
+        /// </summary>
+        private static string FindOptionValue(List<string> options, string flagName)
+        {
+            if (options == null) return null;
+            foreach (var opt in options)
+            {
+                if (string.IsNullOrWhiteSpace(opt)) continue;
+                string trimmed = opt.Trim();
+                if (trimmed.Equals(flagName, StringComparison.OrdinalIgnoreCase)) return "";
+                if (trimmed.StartsWith(flagName + " ", StringComparison.OrdinalIgnoreCase))
+                    return trimmed.Substring(flagName.Length).Trim();
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Ricostruisce da zero l'elenco dei mount realmente in esecuzione,
         /// interrogando i processi rclone.exe di sistema (non solo quelli
         /// avviati da questa istanza del programma).
@@ -448,6 +574,7 @@ namespace RcloneMountManager
         private void DetectRunningProcesses()
         {
             _runningProcesses.Clear();
+            _runningCommandLines.Clear();
             List<RcloneProcessInfo> processes;
             try
             {
@@ -463,7 +590,11 @@ namespace RcloneMountManager
             {
                 if (m.Entry == null) continue;
                 int? pid = ProcessDetector.FindMatchingPid(processes, m.Entry);
-                if (pid.HasValue) _runningProcesses[m.RemoteName] = pid.Value;
+                if (!pid.HasValue) continue;
+
+                _runningProcesses[m.RemoteName] = pid.Value;
+                var matched = processes.Find(p => p.Pid == pid.Value);
+                if (matched != null) _runningCommandLines[m.RemoteName] = matched.CommandLine;
             }
         }
 
@@ -520,6 +651,69 @@ namespace RcloneMountManager
             _btnEdit.Enabled = m != null && m.RemoteExists;
             _btnDelete.Enabled = configured;
             _btnOpenPath.Enabled = configured;
+        }
+
+        /// <summary>
+        /// Apre la finestra "Trasferimenti in corso" per TUTTI i mount attivi in
+        /// questo momento, non solo quello selezionato: la finestra rileva da sola
+        /// (ProcessDetector.DetectRunningInstancesWithRc) ogni processo rclone.exe
+        /// con --rc attivo, quindi non serve passarle nulla del mount selezionato.
+        /// </summary>
+        private void ShowTransfers()
+        {
+            using (var dlg = new TransfersDialog())
+                dlg.ShowDialog(this);
+
+            FocusListDeferred();
+        }
+
+        /// <summary>
+        /// Menu contestuale (clic destro) sull'elenco: le stesse azioni dei pulsanti,
+        /// piu' una voce "Monta"/"Smonta" che cambia a seconda dello stato del mount
+        /// sotto al cursore. Il clic destro su Windows non seleziona automaticamente
+        /// l'elemento sotto al cursore: lo facciamo a mano prima di aprire il menu.
+        /// </summary>
+        private void BuildListContextMenu()
+        {
+            var menu = new ContextMenuStrip();
+            var miMountToggle = new ToolStripMenuItem();
+            var miEdit = new ToolStripMenuItem(Lang.Get("mainform.button.edit"));
+            var miDelete = new ToolStripMenuItem(Lang.Get("mainform.button.delete"));
+            var miOpenPath = new ToolStripMenuItem(Lang.Get("mainform.button.openpath"));
+
+            miMountToggle.Click += (s, e) =>
+            {
+                var m = SelectedModel;
+                if (m == null) return;
+                if (_runningProcesses.ContainsKey(m.RemoteName)) UnmountSelected();
+                else MountSelected();
+            };
+            miEdit.Click += (s, e) => EditSelected();
+            miDelete.Click += (s, e) => DeleteSelected();
+            miOpenPath.Click += (s, e) => OpenSelectedPath();
+
+            menu.Items.Add(miMountToggle);
+            menu.Items.Add(miEdit);
+            menu.Items.Add(miDelete);
+            menu.Items.Add(miOpenPath);
+
+            menu.Opening += (s, e) =>
+            {
+                var m = SelectedModel;
+                if (m == null || m.Entry == null) { e.Cancel = true; return; }
+
+                bool running = _runningProcesses.ContainsKey(m.RemoteName);
+                miMountToggle.Text = running ? Lang.Get("mainform.button.unmount") : Lang.Get("mainform.button.mount");
+                miEdit.Enabled = m.RemoteExists;
+            };
+
+            _list.MouseUp += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Right) return;
+                var hit = _list.HitTest(e.Location);
+                if (hit.Item != null) hit.Item.Selected = true;
+            };
+            _list.ContextMenuStrip = menu;
         }
 
         // ---------------------------------------------------------------
@@ -704,7 +898,26 @@ namespace RcloneMountManager
                 return; // l'utente ha scelto Annulla, o la creazione della cartella e' fallita
             }
 
-            string args = BuildMountArgs(m.Entry);
+            // Avviamo SEMPRE il mount con un endpoint --rc dedicato (porta libera sul
+            // solo loopback), non piu' solo quando la cache VFS e' attiva: core/stats
+            // (interrogato dalla finestra "Trasferimenti in corso") e' un endpoint
+            // globale al processo rclone, non specifico alla cache — funziona anche
+            // per i mount con cache "off"/--direct-io, che senza --rc resterebbero
+            // altrimenti invisibili a qualunque monitoraggio (verificato con un test
+            // reale: un mount --direct-io scrive comunque in modo sequenziale verso
+            // il cloud, e core/stats lo segnala).
+            var options = MountStore.ResolveOptions(m.Entry, LoadPresets());
+            if (options == null)
+            {
+                MessageBox.Show(this, Lang.Get("mainform.mount.presetmissing", m.Entry.PresetName),
+                    Lang.Get("common.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FocusListDeferred();
+                return;
+            }
+
+            int? rcPort = RcloneRcClient.FindFreePort();
+
+            string args = BuildMountArgs(m.Entry, options, rcPort);
             if (!string.IsNullOrEmpty(RcloneConfig.ConfigPath))
                 args = "--config " + RcloneConfig.QuoteArg(RcloneConfig.ConfigPath) + " " + args;
 
@@ -825,22 +1038,21 @@ namespace RcloneMountManager
         }
 
         /// <summary>
-        /// Compone la riga di comando "mount" a partire dai parametri strutturati
-        /// dell'entry (preimpostazione/VFS/rete) piu' eventuali flag extra liberi.
+        /// Compone la riga di comando "mount": punto di mount, le opzioni gia'
+        /// risolte (dal preset scelto o personalizzate, gia' pronte cosi' come
+        /// sono nel json), poi i flag di meccanica del mount non legati alle
+        /// opzioni rclone stesse (--network-mode, l'endpoint --rc dedicato).
         /// </summary>
-        private static string BuildMountArgs(MountEntry e)
+        private static string BuildMountArgs(MountEntry e, List<string> options, int? rcPort)
         {
             string cmd = "mount " + RcloneConfig.QuoteArg(e.RemoteName + ":") + " " + RcloneConfig.QuoteArg(e.MountPoint);
 
-            if (!string.IsNullOrEmpty(e.VfsCacheMode)) cmd += " --vfs-cache-mode " + e.VfsCacheMode;
-            if (!string.IsNullOrEmpty(e.BufferSize)) cmd += " --buffer-size " + e.BufferSize;
-            if (e.DirectIO) cmd += " --direct-io";
-            if (!string.IsNullOrEmpty(e.VfsReadChunkSize)) cmd += " --vfs-read-chunk-size " + e.VfsReadChunkSize;
-            if (!string.IsNullOrEmpty(e.VfsReadChunkSizeLimit)) cmd += " --vfs-read-chunk-size-limit " + e.VfsReadChunkSizeLimit;
-            if (!string.IsNullOrEmpty(e.VfsCacheMaxSize)) cmd += " --vfs-cache-max-size " + e.VfsCacheMaxSize;
-            if (!string.IsNullOrEmpty(e.VfsCacheMaxAge)) cmd += " --vfs-cache-max-age " + e.VfsCacheMaxAge;
+            if (options != null)
+                foreach (var opt in options)
+                    if (!string.IsNullOrWhiteSpace(opt)) cmd += " " + opt.Trim();
+
             if (e.NetworkMode && MountPointKind.IsDriveLetter(e.MountPoint)) cmd += " --network-mode";
-            if (!string.IsNullOrEmpty(e.ExtraArgs)) cmd += " " + e.ExtraArgs;
+            if (rcPort.HasValue) cmd += " --rc --rc-addr 127.0.0.1:" + rcPort.Value + " --rc-no-auth";
 
             return cmd;
         }
@@ -851,11 +1063,34 @@ namespace RcloneMountManager
             if (m == null) return;
             if (!_runningProcesses.ContainsKey(m.RemoteName)) return;
 
+            // Interrogato PRIMA di terminare il processo: dopo, il suo endpoint --rc
+            // sparisce insieme a lui e non potremmo piu' sapere dove sia la sua cache.
+            VfsStatsInfo vfsStats = GetVfsStatsForEntry(m);
+            int pendingCount = vfsStats != null ? vfsStats.PendingCount : 0;
+            bool userConfirmedDespiteWarning = false;
+
+            if (pendingCount > 0)
+            {
+                using (var dlg = new PendingTransfersConfirmForm(Lang.Get("mainform.unmount.pendingconfirm", pendingCount)))
+                {
+                    if (dlg.ShowDialog(this) != DialogResult.OK)
+                    {
+                        FocusListDeferred();
+                        return;
+                    }
+                }
+                userConfirmedDespiteWarning = true;
+            }
+
             int pid = _runningProcesses[m.RemoteName];
             try
             {
                 var proc = Process.GetProcessById(pid);
-                if (!proc.HasExited) proc.Kill();
+                if (!proc.HasExited)
+                {
+                    proc.Kill();
+                    WaitForProcessToExit(pid, 15000); // guarda il PID finche' non e' davvero sparito, non un'attesa fissa
+                }
             }
             catch (ArgumentException)
             {
@@ -868,9 +1103,189 @@ namespace RcloneMountManager
             }
             finally
             {
+                // Ripulisce la cache SOLO se c'erano davvero trasferimenti interrotti e l'utente
+                // ha scelto consapevolmente di smontare comunque (mai per uno smontaggio normale
+                // a coda vuota, e mai per un crash/spegnimento improvviso: li' la cache resta,
+                // come richiesto, cosi' un mancato riavvio pulito non perde nulla di suo).
+                if (userConfirmedDespiteWarning && vfsStats != null)
+                {
+                    var cleanupResult = TryCleanupPartialCache(vfsStats);
+                    if (!cleanupResult.AllOk)
+                        ShowCacheCleanupErrorWithRetry(vfsStats, cleanupResult);
+                }
+
                 MountStore.SetActive(_settings.ResolvedMountsJsonPath(), m.RemoteName, false);
                 RefreshList();
             }
+        }
+
+        /// <summary>
+        /// Aspetta che il processo con questo PID sia DAVVERO sparito, controllando
+        /// il PID stesso a intervalli (non un'attesa a tempo fisso): appena
+        /// Process.GetProcessById lancia ArgumentException, il sistema operativo ha
+        /// gia' rilasciato il processo e tutte le sue risorse (incluso il file
+        /// system driver WinFsp), quindi e' sicuro provare a cancellare la cache.
+        /// </summary>
+        private static void WaitForProcessToExit(int pid, int maxWaitMilliseconds)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(maxWaitMilliseconds);
+            while (DateTime.UtcNow < deadline)
+            {
+                try
+                {
+                    var p = Process.GetProcessById(pid);
+                    if (p.HasExited) return;
+                }
+                catch (ArgumentException)
+                {
+                    return; // il processo non esiste piu': confermato sparito
+                }
+                Thread.Sleep(200);
+                Application.DoEvents(); // non blocca l'interfaccia durante l'attesa
+            }
+        }
+
+        /// <summary>Vero se almeno uno dei mount attualmente attivi (con cache attiva) ha
+        /// trasferimenti in coda in questo momento: usato per l'avviso in "Smonta tutto".</summary>
+        private bool AnyRunningMountHasPendingTransfers()
+        {
+            foreach (var m in _current)
+            {
+                if (m.Entry == null || !_runningProcesses.ContainsKey(m.RemoteName) || !IsCacheActive(m.Entry))
+                    continue;
+                var stats = GetVfsStatsForEntry(m);
+                if (stats != null && stats.PendingCount > 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Stats VFS (conteggio + percorsi cache) per questo mount, o null se
+        /// la cache e' "off" o l'endpoint --rc non e' raggiungibile in questo momento.</summary>
+        private VfsStatsInfo GetVfsStatsForEntry(MountViewModel m)
+        {
+            if (m.Entry == null || !IsCacheActive(m.Entry)) return null;
+            int? port = GetRcPortForRunningMount(m.RemoteName);
+            if (!port.HasValue) return null;
+            return RcloneRcClient.GetVfsStats(port.Value);
+        }
+
+        /// <summary>Esito della pulizia della cache: se qualcosa non e' riuscito, tiene
+        /// il percorso e il motivo esatto, per poterlo mostrare all'utente e offrire "Riprova".</summary>
+        private class CacheCleanupResult
+        {
+            public bool CacheDeleted;
+            public bool CacheMetaDeleted;
+            public string CachePath;
+            public string CacheMetaPath;
+            public string CacheError;
+            public string CacheMetaError;
+
+            public bool AllOk { get { return CacheDeleted && CacheMetaDeleted; } }
+        }
+
+        /// <summary>
+        /// Cancella le cartelle di cache (dati + metadati) che rclone stesso ci ha
+        /// indicato per questo mount: senza, al prossimo mount rclone riprenderebbe
+        /// a caricare il file lasciato a meta', che pero' e' gia' finito corrotto e
+        /// incompleto sul lato cloud (il nome resta quello giusto, il contenuto no).
+        /// </summary>
+        private static CacheCleanupResult TryCleanupPartialCache(VfsStatsInfo stats)
+        {
+            string cacheError, cacheMetaError;
+            bool cacheOk = TryDeleteDirectory(stats.CachePath, out cacheError);
+            bool cacheMetaOk = TryDeleteDirectory(stats.CacheMetaPath, out cacheMetaError);
+
+            return new CacheCleanupResult
+            {
+                CacheDeleted = cacheOk,
+                CacheMetaDeleted = cacheMetaOk,
+                CachePath = stats.CachePath,
+                CacheMetaPath = stats.CacheMetaPath,
+                CacheError = cacheError,
+                CacheMetaError = cacheMetaError,
+            };
+        }
+
+        /// <summary>
+        /// Prova a cancellare una cartella, ritentando se occupata (vedi commento
+        /// sotto). Non nasconde mai il motivo di un fallimento: lo restituisce in
+        /// "error", cosi' il chiamante puo' mostrarlo invece di far sparire il
+        /// problema in silenzio senza che l'utente possa capire cosa e' successo.
+        /// </summary>
+        private static bool TryDeleteDirectory(string path, out string error)
+        {
+            error = null;
+
+            if (string.IsNullOrEmpty(path))
+            {
+                error = Lang.Get("mainform.cachecleanup.error.nopath");
+                return false;
+            }
+
+            // Anche dopo che il processo e' confermato sparito (vedi WaitForProcessToExit),
+            // il driver WinFsp o un antivirus possono tenere la cartella occupata per un
+            // istante in piu': qualche tentativo con una breve pausa risolve la stragrande
+            // maggioranza dei casi.
+            //
+            // Niente controllo preventivo con Directory.Exists(): quel metodo, se incontra
+            // QUALUNQUE errore nel verificarlo (accesso negato, risorsa ancora agganciata dal
+            // driver...), non lancia un'eccezione ma restituisce semplicemente false, come se
+            // la cartella non esistesse affatto — facendoci credere per errore che non ci sia
+            // piu' nulla da cancellare, quando invece c'e' e la cancellazione vera non viene
+            // mai nemmeno tentata. Ci affidiamo solo all'esito reale di Directory.Delete().
+            const int maxAttempts = 6;
+            const int delayMilliseconds = 400;
+            Exception lastException = null;
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    Directory.Delete(path, true);
+                    return true; // cancellata davvero
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    return true; // non c'era (o non c'e' piu'): va bene
+                }
+                catch (Exception ex)
+                {
+                    lastException = ex;
+                    if (attempt == maxAttempts) break;
+                    Thread.Sleep(delayMilliseconds);
+                }
+            }
+
+            error = lastException != null ? lastException.Message : Lang.Get("mainform.cachecleanup.error.unknown");
+            return false;
+        }
+
+        /// <summary>
+        /// Mostra l'esito della pulizia se qualcosa non e' andato a buon fine, con
+        /// il percorso e il motivo esatto, e un pulsante "Riprova" che ritenta sul
+        /// posto senza dover richiudere e riaprire la finestra.
+        /// </summary>
+        private void ShowCacheCleanupErrorWithRetry(VfsStatsInfo stats, CacheCleanupResult result)
+        {
+            while (!result.AllOk)
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine(Lang.Get("mainform.cachecleanup.error.intro"));
+                sb.AppendLine();
+                if (!result.CacheDeleted)
+                    sb.AppendLine(Lang.Get("mainform.cachecleanup.error.pathline", result.CachePath, result.CacheError));
+                if (!result.CacheMetaDeleted)
+                    sb.AppendLine(Lang.Get("mainform.cachecleanup.error.pathline", result.CacheMetaPath, result.CacheMetaError));
+
+                var choice = MessageBox.Show(this, sb.ToString(), Lang.Get("mainform.cachecleanup.error.title"),
+                    MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning);
+                if (choice != DialogResult.Retry) return;
+
+                result = TryCleanupPartialCache(stats);
+            }
+
+            MessageBox.Show(this, Lang.Get("mainform.cachecleanup.retrysuccess"),
+                Lang.Get("mainform.cachecleanup.error.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void ExportConfig()
@@ -1015,7 +1430,7 @@ namespace RcloneMountManager
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
-                var links = LinksConfig.LoadOrCreateDefaults(_settings.ResolvedLinksJsonPath());
+                var links = LinksConfig.LoadOrCreateDefaults(_settings.ResolvedStartupDownloadLinksJsonPath());
                 string appDir = AppDomain.CurrentDomain.BaseDirectory;
                 using (var progress = new InstallProgressForm())
                 {

@@ -20,6 +20,29 @@ namespace RcloneMountManager
             var settings = Settings.Load();
             string appDir = AppDomain.CurrentDomain.BaseDirectory;
 
+            // Al primissimo avvio, prima di qualunque altra cosa: disclaimer e
+            // scelta della lingua, sempre in inglese fisso (nessuna lingua e'
+            // ancora nota, quindi non si puo' usare Lang.Get per il loro testo).
+            // Da li' in poi (anche ai riavvii successivi) si usa la lingua scelta.
+            if (!settings.FirstRunCompleted)
+            {
+                using (var disclaimer = new FirstRunDisclaimer())
+                {
+                    if (disclaimer.ShowDialog() != DialogResult.OK)
+                        return; // Annulla: il programma termina subito, senza aprire altro
+                }
+
+                using (var langChooser = new FirstRunChooseLang(appDir))
+                {
+                    if (langChooser.ShowDialog() != DialogResult.OK)
+                        return; // nessuna lingua scelta: non ha senso continuare
+                    settings.LanguageCode = langChooser.ChosenLanguageCode;
+                }
+
+                settings.FirstRunCompleted = true;
+                settings.Save();
+            }
+
             // Il file di lingua si carica per primo: tutte le finestre leggono
             // i loro testi da li', non c'e' testo scritto nel codice.
             string langPath = LanguageFiles.PathFor(appDir, settings.LanguageCode);

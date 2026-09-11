@@ -9,13 +9,14 @@ using System.Web.Script.Serialization;
 
 namespace RcloneMountManager
 {
-    /// <summary>Versione, URL di download e dati di licenza di un componente esterno (rclone o WinFsp).</summary>
+    /// <summary>Solo l'URL di download di un componente esterno (rclone o WinFsp).
+    /// Versione, licenza e sito ufficiale NON vivono piu' qui: la finestra
+    /// Informazioni li rileva e li mostra da sola, in modo dinamico (vedi
+    /// AboutForm.cs/DependencyChecker.cs) — tenerli anche qui sarebbe stato un
+    /// doppione mai aggiornato in un posto solo.</summary>
     public class ComponentLinks
     {
-        public string Version = "";
         public string DownloadUrl = "";
-        public string LicenseType = "";
-        public string LicenseUrl = "";
     }
 
     public class LinksData
@@ -25,9 +26,10 @@ namespace RcloneMountManager
     }
 
     /// <summary>
-    /// Legge/scrive links.json: tutti i link (download e licenze) di rclone e
-    /// WinFsp vivono qui, non nel codice. Aggiornare a una versione nuova
-    /// significa modificare questo file, non ricompilare il programma.
+    /// Legge/scrive startupDownloadLinks.json: gli URL da cui scaricare rclone
+    /// e WinFsp se mancano al primo avvio, non nel codice. Aggiornare a una
+    /// versione nuova significa modificare questo file, non ricompilare il
+    /// programma.
     /// </summary>
     public static class LinksConfig
     {
@@ -77,10 +79,7 @@ namespace RcloneMountManager
 
             return new ComponentLinks
             {
-                Version = GetStr(obj, "version"),
                 DownloadUrl = GetStr(obj, "download_url"),
-                LicenseType = GetStr(obj, "license_type"),
-                LicenseUrl = GetStr(obj, "license_url"),
             };
         }
 
@@ -88,10 +87,7 @@ namespace RcloneMountManager
         {
             return new Dictionary<string, object>
             {
-                { "version", c.Version },
                 { "download_url", c.DownloadUrl },
-                { "license_type", c.LicenseType },
-                { "license_url", c.LicenseUrl },
             };
         }
 
@@ -101,9 +97,9 @@ namespace RcloneMountManager
         }
 
         /// <summary>
-        /// Valori di partenza scritti al primo avvio (versioni verificate al
+        /// Valori di partenza scritti al primo avvio (URL verificati al
         /// momento della stesura di questo file). Da aggiornare a mano in
-        /// links.json quando escono nuove versioni.
+        /// startupDownloadLinks.json quando escono nuove versioni.
         /// </summary>
         private static LinksData BuildDefaults()
         {
@@ -111,17 +107,11 @@ namespace RcloneMountManager
             {
                 Rclone = new ComponentLinks
                 {
-                    Version = "1.75.0",
                     DownloadUrl = "https://downloads.rclone.org/v1.75.0/rclone-v1.75.0-windows-amd64.zip",
-                    LicenseType = "MIT",
-                    LicenseUrl = "https://raw.githubusercontent.com/rclone/rclone/master/COPYING",
                 },
                 WinFsp = new ComponentLinks
                 {
-                    Version = "2.1",
                     DownloadUrl = "https://github.com/winfsp/winfsp/releases/download/v2.1/winfsp-2.1.25156.msi",
-                    LicenseType = "GPLv3 / FLOSS Exception",
-                    LicenseUrl = "https://raw.githubusercontent.com/winfsp/winfsp/master/License.txt",
                 },
             };
         }

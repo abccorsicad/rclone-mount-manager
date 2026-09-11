@@ -9,7 +9,13 @@ namespace RcloneMountManager
     /// <summary>
     /// English translation of every UI string, written to lang-en.json the
     /// first time that language is selected (or when new keys appear after
-    /// an update). Mirrors DefaultStrings.cs key-for-key.
+    /// an update). The only language module left as C# source: every other
+    /// language now lives purely in its lang-&lt;code&gt;.json file (the sole
+    /// source of truth for that language), with no matching .cs module —
+    /// this one is kept as the sole built-in fallback (bootstrap a missing
+    /// lang-xx.json, or fill in keys missing from an outdated one), and
+    /// because the fixed-English first-run screens need it before any
+    /// language has been chosen.
     /// </summary>
     public static class EnglishStrings
     {
@@ -49,6 +55,9 @@ namespace RcloneMountManager
                 { "mainform.column.mountpoint", "Mount point" },
                 { "mainform.column.status", "Last action" },
                 { "mainform.column.running", "Mounted" },
+                { "mainform.column.transfers", "Pending transfers" },
+                { "mainform.transfers.direct", "Direct transfer" },
+                { "mainform.transfers.unresolved", "Not available" },
 
                 { "mainform.button.new", "New" },
                 { "mainform.button.mount", "Mount" },
@@ -60,6 +69,17 @@ namespace RcloneMountManager
                 { "mainform.button.unmountall", "Unmount All" },
                 { "mainform.unmountall.confirm", "{0} active rclone processes will be terminated, regardless of which mount they belong to. Continue?" },
                 { "mainform.unmountall.none", "No rclone processes are currently active." },
+                { "mainform.button.transfers", "Active Transfers" },
+                { "mainform.unmountall.pendingwarning", "Warning: active transfers will be suspended (resumed at next mount) and will remain corrupted in the cloud until completed — better to unmount one at a time." },
+                { "transfers.title", "Transfers — {0}" },
+                { "transfers.column.name", "File name" },
+                { "transfers.column.size", "Size" },
+                { "transfers.column.status", "Status" },
+                { "transfers.column.tries", "Tries" },
+                { "transfers.status.uploading", "Uploading" },
+                { "transfers.status.waiting", "Waiting" },
+                { "transfers.unavailable", "Could not reach rclone for this mount." },
+                { "transfers.none", "No transfers in progress right now." },
                 { "mainform.rclonegui.failed", "Could not start rclone gui:\n{0}" },
 
                 { "mainform.status.unconfigured", "Not configured" },
@@ -80,10 +100,18 @@ namespace RcloneMountManager
                 { "mainform.mount.startfailed", "Could not start the mount:\n{0}" },
                 { "mainform.mount.failed.title", "Mount failed" },
                 { "mainform.mount.failed", "Mounting \"{0}\" failed (rclone exited, code {1}).\n\n{2}" },
+                { "mainform.mount.presetmissing", "The preset \"{0}\" no longer exists. Edit the mount and choose another one." },
                 { "mainform.mount.nodetails", "No details available." },
-                { "mainform.mount.timeout.title", "Mount failed" },
                 { "mainform.mount.timeout", "The drive \"{0}\" isn't mounted after {1} seconds. Check that the mount point is correct and that the necessary folders exist, then try again." },
                 { "mainform.unmount.failed", "Could not terminate the mount process:\n{0}" },
+                { "mainform.unmount.pendingconfirm.title", "Pending transfers" },
+                { "mainform.unmount.pendingconfirm", "{0} file(s) queued or uploading: if you unmount now, they will remain incomplete and corrupted on the cloud (the remote file will keep the correct name, but only partial content). Unmount anyway?" },
+                { "mainform.cachecleanup.error.title", "Cache cleanup failed" },
+                { "mainform.cachecleanup.error.intro", "Could not fully delete this mount's cache:" },
+                { "mainform.cachecleanup.error.pathline", "{0}\n→ {1}" },
+                { "mainform.cachecleanup.error.nopath", "rclone did not report a path for this cache (different version?)." },
+                { "mainform.cachecleanup.error.unknown", "Unknown reason." },
+                { "mainform.cachecleanup.retrysuccess", "Cleanup completed successfully." },
 
                 { "mainform.export.title", "Export configuration" },
                 { "mainform.export.message", "The file will also contain the mounts' credentials (passwords/keys, OAuth tokens), protected with the password you set here. Choose a strong password." },
@@ -141,7 +169,6 @@ namespace RcloneMountManager
 
                 { "mountedit.button.configure", "Configure in rclone" },
                 { "mountedit.button.login", "Log in (opens browser)" },
-                { "mountedit.button.advancedparams", "Advanced parameters..." },
 
                 { "mountedit.mount.driveletter", "Drive letter" },
                 { "mountedit.mount.folder", "NTFS folder" },
@@ -149,6 +176,9 @@ namespace RcloneMountManager
                 { "mountedit.warning.folderexists", "⚠ The chosen path already exists" },
                 { "mountedit.mount.networkmode", "Show as a network drive in File Explorer (--network-mode)" },
                 { "mountedit.mount.autostart", "Start automatically at login" },
+                { "mountedit.field.preset", "Preset" },
+                { "mountedit.customoptions.notice", "Customized parameters (not from a preset)" },
+                { "mountedit.button.personalizza", "Customize" },
 
                 { "mountedit.remote.alreadyconfigured", "Remote already configured in rclone." },
                 { "mountedit.remote.alreadyconfigured.type", "Remote already configured in rclone (type: {0})." },
@@ -165,29 +195,15 @@ namespace RcloneMountManager
 
                 // ---- Advanced parameters window ----
                 { "advparams.title", "Advanced parameters" },
-                { "advparams.field.preset", "Parameter preset" },
-                { "advparams.field.vfsmode", "VFS cache mode" },
-                { "advparams.field.buffersize", "Buffer size (--buffer-size)" },
-                { "advparams.field.directio", "Direct I/O (--direct-io)" },
-                { "advparams.field.chunksize", "Read chunk size (--vfs-read-chunk-size)" },
-                { "advparams.field.chunksizelimit", "Read chunk size limit (--vfs-read-chunk-size-limit)" },
-                { "advparams.field.cachemaxsize", "Cache max size (--vfs-cache-max-size)" },
-                { "advparams.field.cachemaxage", "Cache max age (--vfs-cache-max-age)" },
-                { "advparams.field.extraargs", "Extra parameters" },
+                { "advparams.grid.parameter", "Parameter" },
+                { "advparams.grid.value", "Value" },
 
-                { "advparams.button.save", "Save" },
                 { "advparams.button.saveas", "Save as..." },
-                { "advparams.button.delete", "Delete" },
 
-                { "advparams.presets.title", "Presets" },
-                { "advparams.saved", "Preset \"{0}\" saved." },
                 { "advparams.saveas.title", "Save as" },
                 { "advparams.saveas.message", "Name of the new preset:" },
                 { "advparams.duplicatename.title", "Duplicate name" },
                 { "advparams.duplicatename", "A preset with this name already exists." },
-                { "advparams.lastone", "You can't delete the last remaining preset." },
-                { "advparams.delete.confirm.title", "Confirm deletion" },
-                { "advparams.delete.confirm", "Delete the preset \"{0}\"?" },
 
                 // ---- generic windows (password/text) ----
                 { "passwordprompt.password", "Password" },
@@ -225,12 +241,13 @@ namespace RcloneMountManager
                 { "about.program", "Rclone Mount Manager" },
                 { "about.credits", "Matteo Trasi - ABC Corsi - 2026" },
                 { "about.button.license", "Read the license..." },
+                { "about.button.website", "Website" },
+                { "about.version.label", "v{0}" },
+                { "about.version.unavailable", "version not detected" },
 
                 { "license.title", "License" },
-                { "license.notfound", "LICENSE.txt not found next to the program." },
+                { "license.notfound", "License file not found: {0}" },
                 { "license.loaderror", "Could not read the license:\n{0}" },
-                { "license.button.rclone", "rclone official website" },
-                { "license.button.winfsp", "WinFsp official website" },
 
                 // ---- language ----
                 { "language.restart.title", "Language" },

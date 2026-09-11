@@ -40,6 +40,15 @@ accept WinFsp's license during its own guided installer).
 - No additional libraries to install to build or run the program itself:
   rclone and WinFsp are handled automatically as described above.
 
+## First run
+
+On the very first launch (and never again afterwards, unless
+`settings.json` is deleted), the program shows a brief disclaimer and
+then lets you pick a language from whichever `lang-<code>.json` files
+are present — both screens are always in English, since no language has
+been chosen yet. From then on the chosen language applies everywhere,
+including the dependency check and any existing configuration it finds.
+
 ## Testing status
 
 So far this has only been tested on **Windows 11**. It should also run
@@ -58,8 +67,8 @@ welcome.
 ## Download
 
 Pre-built releases are available as a zip archive (executable, language
-files, `LICENSE.txt`, `links.json`) — see the [Releases](../../releases)
-section of this repository.
+files, `LICENSE.txt`, `presets.json`, `startupDownloadLinks.json`) — see
+the [Releases](../../releases) section of this repository.
 
 ## Building from source
 
@@ -85,7 +94,8 @@ a new release:
    ```
 2. GitHub Actions builds the project and automatically creates a
    Release with `rclone-mount-manager-release.zip` attached (executable,
-   language files, `LICENSE.txt`, `links.json`).
+   language files, `LICENSE.txt`, `presets.json`,
+   `startupDownloadLinks.json`).
 
 You can also trigger a build manually, without publishing a release,
 from the Actions tab (`Build and Release` > `Run workflow`) — useful to

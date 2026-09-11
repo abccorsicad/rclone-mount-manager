@@ -5,264 +5,236 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace RcloneMountManager
 {
     /// <summary>
-    /// Finestra "Parametri avanzati". Non possiede i controlli dei valori: li
-    /// riceve dal chiamante (MountEditForm) e li ospita temporaneamente, cosi'
-    /// i valori restano gli stessi oggetti/istanze e non serve sincronizzare
-    /// nulla fra le due finestre. Prima che il dialog venga distrutto, il
-    /// chiamante deve richiamare DetachSharedControls() per riprendersi i
-    /// controlli. Possiede invece la gestione delle preimpostazioni (Salva /
-    /// Salva con nome / Elimina), che scrive direttamente in presets.json.
+    /// Editor avanzato dei parametri di un mount: una tabella libera
+    /// parametro/valore, senza alcuno schema fisso di campi (lo stesso modello
+    /// a elenco libero di opzioni usato da MountPreset in PresetStore.cs). Ogni
+    /// riga ha un pulsante "-" per eliminarla; un pulsante "+" sotto la tabella
+    /// ne aggiunge una vuota. "Salva come nuova" scrive il set corrente
+    /// direttamente in presets.json con un nome scelto dall'utente, cosi'
+    /// diventa un preset riutilizzabile per qualunque mount.
     /// </summary>
     public class MountAdvancedParamsForm : Form
     {
-        private readonly Control[] _sharedControls;
+        private const string DeleteColumnName = "DeleteButton";
+
         private readonly List<MountPreset> _presets;
         private readonly string _presetsJsonPath;
-        private readonly ComboBox _cboPreset;
-        private readonly ComboBox _cboVfsMode;
-        private readonly TextBox _txtBufferSize;
-        private readonly CheckBox _chkDirectIO;
-        private readonly TextBox _txtVfsReadChunkSize;
-        private readonly TextBox _txtVfsReadChunkSizeLimit;
-        private readonly TextBox _txtVfsCacheMaxSize;
-        private readonly TextBox _txtVfsCacheMaxAge;
 
-        private readonly Button _btnSave = new Button { Width = 90 };
-        private readonly Button _btnSaveAs = new Button { Width = 130 };
-        private readonly Button _btnDelete = new Button { Width = 90 };
-        private readonly Button _btnOk = new Button { DialogResult = DialogResult.OK, Width = 90 };
-        private readonly Button _btnCancel = new Button { DialogResult = DialogResult.Cancel, Width = 90 };
+        private readonly DataGridView _grid = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.CellSelect,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        };
+        private readonly Button _btnAddRow = new Button { Width = 40, Text = "+" };
+        private readonly Button _btnSaveAsNew = new Button { Width = 150 };
+        private readonly Button _btnOk = new Button { Width = 90, DialogResult = DialogResult.OK };
+        private readonly Button _btnCancel = new Button { Width = 90, DialogResult = DialogResult.Cancel };
 
-        public MountAdvancedParamsForm(
-            ComboBox cboPreset, ComboBox cboVfsMode, TextBox txtBufferSize, CheckBox chkDirectIO,
-            TextBox txtVfsReadChunkSize, TextBox txtVfsReadChunkSizeLimit,
-            TextBox txtVfsCacheMaxSize, TextBox txtVfsCacheMaxAge, TextBox txtExtraArgs,
-            List<MountPreset> presets, string presetsJsonPath)
+        /// <summary>Le opzioni risultanti dalla tabella, valorizzate solo se DialogResult == OK.</summary>
+        public List<string> ResultOptions { get; private set; }
+
+        /// <summary>Valorizzato SOLO se si e' usato "Salva come nuova": il nome con cui il
+        /// preset e' stato appena aggiunto a presets.json. Null se si e' premuto solo OK.</summary>
+        public string SavedAsPresetName { get; private set; }
+
+        public MountAdvancedParamsForm(List<string> currentOptions, List<MountPreset> presets, string presetsJsonPath)
         {
             AppIcon.Apply(this);
-            _cboPreset = cboPreset;
-            _cboVfsMode = cboVfsMode;
-            _txtBufferSize = txtBufferSize;
-            _chkDirectIO = chkDirectIO;
-            _txtVfsReadChunkSize = txtVfsReadChunkSize;
-            _txtVfsReadChunkSizeLimit = txtVfsReadChunkSizeLimit;
-            _txtVfsCacheMaxSize = txtVfsCacheMaxSize;
-            _txtVfsCacheMaxAge = txtVfsCacheMaxAge;
             _presets = presets;
             _presetsJsonPath = presetsJsonPath;
-
-            _sharedControls = new Control[]
-            {
-                cboPreset, cboVfsMode, txtBufferSize, chkDirectIO, txtVfsReadChunkSize,
-                txtVfsReadChunkSizeLimit, txtVfsCacheMaxSize, txtVfsCacheMaxAge, txtExtraArgs
-            };
 
             Text = Lang.Get("advparams.title");
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
+            MinimumSize = new Size(420, 320);
+            ClientSize = new Size(480, 420);
             Font = new Font("Segoe UI", 9f);
-            AutoScroll = true;
-            MinimumSize = new Size(560, 420);
-            ClientSize = new Size(620, 460);
 
-            var layout = new TableLayoutPanel
+            BuildGrid();
+            BuildLayout();
+            WireEvents();
+            PopulateGrid(currentOptions);
+        }
+
+        private void BuildGrid()
+        {
+            _grid.Columns.Add("Parameter", Lang.Get("advparams.grid.parameter"));
+            _grid.Columns.Add("Value", Lang.Get("advparams.grid.value"));
+
+            var deleteCol = new DataGridViewButtonColumn
             {
-                ColumnCount = 2,
+                Name = DeleteColumnName,
+                HeaderText = "",
+                Text = "−",
+                UseColumnTextForButtonValue = true,
+                Width = 36,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+            };
+            _grid.Columns.Add(deleteCol);
+
+            _grid.Columns["Parameter"].FillWeight = 55;
+            _grid.Columns["Value"].FillWeight = 45;
+        }
+
+        private void BuildLayout()
+        {
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(10),
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            root.Controls.Add(_grid, 0, 0);
+
+            var addRowPanel = new FlowLayoutPanel
+            {
                 AutoSize = true,
-                Width = 580,
-                Location = new Point(12, 12),
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0, 6, 0, 6),
             };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            addRowPanel.Controls.Add(_btnAddRow);
+            root.Controls.Add(addRowPanel, 0, 1);
 
-            var presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true };
-            presetRow.Controls.Add(cboPreset);
-            AddRow(layout, Lang.Get("advparams.field.preset"), presetRow);
+            // Posizionamento esplicito (non affidato ad AutoSize/FlowLayoutPanel
+            // annidati, che si sono gia' rivelati inaffidabili altrove in questo
+            // programma): tutti e tre i pulsanti sulla stessa riga, "Salva come
+            // nuova" a sinistra, OK piu' a destra di tutti, Annulla subito alla
+            // sua sinistra. Ricalcolato ad ogni ridimensionamento del pannello.
+            var bottomPanel = new Panel { Dock = DockStyle.Fill, Height = 40 };
 
-            AddRow(layout, Lang.Get("advparams.field.vfsmode"), cboVfsMode);
-            AddRow(layout, Lang.Get("advparams.field.buffersize"), txtBufferSize);
-            AddFullWidthRow(layout, chkDirectIO);
-            AddRow(layout, Lang.Get("advparams.field.chunksize"), txtVfsReadChunkSize);
-            AddRow(layout, Lang.Get("advparams.field.chunksizelimit"), txtVfsReadChunkSizeLimit);
-            AddRow(layout, Lang.Get("advparams.field.cachemaxsize"), txtVfsCacheMaxSize);
-            AddRow(layout, Lang.Get("advparams.field.cachemaxage"), txtVfsCacheMaxAge);
-            AddRow(layout, Lang.Get("advparams.field.extraargs"), txtExtraArgs);
-            Controls.Add(layout);
-
-            // TableLayoutPanel a colonne: 3 pulsanti a sinistra, una colonna elastica
-            // di riempimento, 2 pulsanti a destra. Ogni cella e' AutoSize sulla
-            // dimensione naturale del pulsante stesso (che ha gia' una Width fissa
-            // impostata sopra): nessun pannello AutoSize annidato dentro una colonna
-            // AutoSize, che e' quanto aveva causato i pulsanti spariti/fuori bordo nei
-            // due tentativi precedenti.
-            var buttonRow = new TableLayoutPanel
-            {
-                Dock = DockStyle.Bottom,
-                Height = 50,
-                ColumnCount = 6,
-                RowCount = 1,
-                Padding = new Padding(12, 10, 12, 10),
-            };
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // spaziatore elastico
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttonRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-            _btnSave.Text = Lang.Get("advparams.button.save");
-            _btnSaveAs.Text = Lang.Get("advparams.button.saveas");
-            _btnDelete.Text = Lang.Get("advparams.button.delete");
+            _btnSaveAsNew.Text = Lang.Get("advparams.button.saveas");
             _btnOk.Text = Lang.Get("common.ok");
             _btnCancel.Text = Lang.Get("common.cancel");
 
-            _btnSave.Margin = new Padding(0, 3, 8, 3);
-            _btnSaveAs.Margin = new Padding(0, 3, 8, 3);
-            _btnDelete.Margin = new Padding(0, 3, 0, 3);
-            _btnCancel.Margin = new Padding(0, 3, 8, 3);
-            _btnOk.Margin = new Padding(0, 3, 0, 3);
+            _btnSaveAsNew.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _btnOk.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            _btnCancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
 
-            buttonRow.Controls.Add(_btnSave, 0, 0);
-            buttonRow.Controls.Add(_btnSaveAs, 1, 0);
-            buttonRow.Controls.Add(_btnDelete, 2, 0);
-            buttonRow.Controls.Add(_btnCancel, 4, 0);
-            buttonRow.Controls.Add(_btnOk, 5, 0);
-            Controls.Add(buttonRow);
+            bottomPanel.Controls.Add(_btnSaveAsNew);
+            bottomPanel.Controls.Add(_btnOk);
+            bottomPanel.Controls.Add(_btnCancel);
 
-            _btnSave.Click += (s, e) => SaveCurrentPreset();
-            _btnSaveAs.Click += (s, e) => SaveAsNewPreset();
-            _btnDelete.Click += (s, e) => DeleteCurrentPreset();
+            Action positionBottomButtons = () =>
+            {
+                int y = bottomPanel.ClientSize.Height - _btnOk.Height - 4;
+                _btnSaveAsNew.Location = new Point(0, y);
+                _btnOk.Location = new Point(bottomPanel.ClientSize.Width - _btnOk.Width, y);
+                _btnCancel.Location = new Point(_btnOk.Left - _btnCancel.Width - 8, y);
+            };
+            bottomPanel.SizeChanged += (s, e) => positionBottomButtons();
+            Shown += (s, e) => positionBottomButtons();
 
+            root.Controls.Add(bottomPanel, 0, 2);
+
+            Controls.Add(root);
             AcceptButton = null;
             CancelButton = _btnCancel;
         }
 
-        /// <summary>
-        /// Toglie i controlli condivisi da questo dialog PRIMA che venga distrutto
-        /// (fine del blocco "using" nel chiamante): Dispose() altrimenti li
-        /// distruggerebbe insieme al dialog, anche se appartengono al form
-        /// principale (MountEditForm).
-        /// </summary>
-        public void DetachSharedControls()
+        private void WireEvents()
         {
-            foreach (var c in _sharedControls)
+            _btnAddRow.Click += (s, e) => _grid.Rows.Add("", "");
+            _grid.CellContentClick += (s, e) =>
             {
-                if (c.Parent != null) c.Parent.Controls.Remove(c);
+                if (e.RowIndex < 0) return;
+                if (_grid.Columns[e.ColumnIndex].Name == DeleteColumnName)
+                    _grid.Rows.RemoveAt(e.RowIndex);
+            };
+            _btnOk.Click += (s, e) => TryAccept();
+            _btnSaveAsNew.Click += (s, e) => SaveAsNewPreset();
+        }
+
+        /// <summary>Scompone ogni opzione ("--flag valore" o solo "--flag") in due colonne.</summary>
+        private void PopulateGrid(List<string> options)
+        {
+            _grid.Rows.Clear();
+            if (options == null) return;
+
+            foreach (var opt in options)
+            {
+                if (string.IsNullOrWhiteSpace(opt)) continue;
+                string trimmed = opt.Trim();
+                int spaceIdx = trimmed.IndexOf(' ');
+                string parameter = spaceIdx >= 0 ? trimmed.Substring(0, spaceIdx) : trimmed;
+                string value = spaceIdx >= 0 ? trimmed.Substring(spaceIdx + 1).Trim() : "";
+                _grid.Rows.Add(parameter, value);
             }
         }
 
-        // ---------------------------------------------------------------
-        // Gestione preimpostazioni
-        // ---------------------------------------------------------------
-
-        private void SaveCurrentPreset()
+        /// <summary>Ricompone l'elenco di opzioni dalla tabella, ignorando le righe senza
+        /// nome del parametro (vuote o lasciate a meta').</summary>
+        private List<string> BuildOptionsFromGrid()
         {
-            int idx = _cboPreset.SelectedIndex;
-            if (idx < 0 || idx >= _presets.Count) return;
+            var result = new List<string>();
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                if (row.IsNewRow) continue;
+                string parameter = Convert.ToString(row.Cells["Parameter"].Value ?? "").Trim();
+                string value = Convert.ToString(row.Cells["Value"].Value ?? "").Trim();
+                if (string.IsNullOrEmpty(parameter)) continue;
+                result.Add(string.IsNullOrEmpty(value) ? parameter : parameter + " " + value);
+            }
+            return result;
+        }
 
-            var preset = _presets[idx];
-            preset.VfsCacheMode = (string)_cboVfsMode.SelectedItem;
-            preset.BufferSize = _txtBufferSize.Text.Trim();
-            preset.DirectIO = _chkDirectIO.Checked;
-            preset.VfsReadChunkSize = _txtVfsReadChunkSize.Text.Trim();
-            preset.VfsReadChunkSizeLimit = _txtVfsReadChunkSizeLimit.Text.Trim();
-            preset.VfsCacheMaxSize = _txtVfsCacheMaxSize.Text.Trim();
-            preset.VfsCacheMaxAge = _txtVfsCacheMaxAge.Text.Trim();
-
-            PresetStore.Save(_presetsJsonPath, _presets);
-            MessageBox.Show(this, Lang.Get("advparams.saved", preset.Name), Lang.Get("advparams.presets.title"),
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        private void TryAccept()
+        {
+            _grid.EndEdit(); // porta a termine l'editing in corso su una cella prima di leggere i valori
+            ResultOptions = BuildOptionsFromGrid();
+            SavedAsPresetName = null;
+            DialogResult = DialogResult.OK;
+            Close();
         }
 
         private void SaveAsNewPreset()
         {
+            _grid.EndEdit();
+            var options = BuildOptionsFromGrid();
+
             using (var dlg = new TextPromptForm(Lang.Get("advparams.saveas.title"), Lang.Get("advparams.saveas.message"), ""))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 string name = dlg.Value;
 
-                foreach (var p in _presets)
+                if (name.Equals(MountEditForm.PersonalizedSentinelName, StringComparison.OrdinalIgnoreCase) ||
+                    _presets.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        MessageBox.Show(this, Lang.Get("advparams.duplicatename"), Lang.Get("advparams.duplicatename.title"),
-                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        return;
-                    }
+                    MessageBox.Show(this, Lang.Get("advparams.duplicatename"), Lang.Get("advparams.duplicatename.title"),
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
                 }
 
                 var preset = new MountPreset
                 {
                     Name = name,
-                    Editable = false,
-                    VfsCacheMode = (string)_cboVfsMode.SelectedItem,
-                    BufferSize = _txtBufferSize.Text.Trim(),
-                    DirectIO = _chkDirectIO.Checked,
-                    VfsReadChunkSize = _txtVfsReadChunkSize.Text.Trim(),
-                    VfsReadChunkSizeLimit = _txtVfsReadChunkSizeLimit.Text.Trim(),
-                    VfsCacheMaxSize = _txtVfsCacheMaxSize.Text.Trim(),
-                    VfsCacheMaxAge = _txtVfsCacheMaxAge.Text.Trim(),
+                    Options = options,
+                    Notes = "",
                 };
                 _presets.Add(preset);
                 PresetStore.Save(_presetsJsonPath, _presets);
 
-                _cboPreset.Items.Add(preset.Name);
-                _cboPreset.SelectedIndex = _cboPreset.Items.Count - 1; // fa scattare RefreshPresetFields in MountEditForm
+                ResultOptions = options;
+                SavedAsPresetName = name;
+                DialogResult = DialogResult.OK;
+                Close();
             }
-        }
-
-        private void DeleteCurrentPreset()
-        {
-            int idx = _cboPreset.SelectedIndex;
-            if (idx < 0 || idx >= _presets.Count) return;
-
-            if (_presets.Count <= 1)
-            {
-                MessageBox.Show(this, Lang.Get("advparams.lastone"), Lang.Get("advparams.presets.title"),
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            var preset = _presets[idx];
-            var confirm = MessageBox.Show(this,
-                Lang.Get("advparams.delete.confirm", preset.Name),
-                Lang.Get("advparams.delete.confirm.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (confirm != DialogResult.Yes) return;
-
-            _presets.RemoveAt(idx);
-            PresetStore.Save(_presetsJsonPath, _presets);
-
-            _cboPreset.Items.RemoveAt(idx);
-            _cboPreset.SelectedIndex = 0; // fa scattare RefreshPresetFields in MountEditForm
-        }
-
-        private static void AddRow(TableLayoutPanel layout, string label, Control control)
-        {
-            int row = layout.RowCount;
-            layout.RowCount++;
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 6, 3, 3) }, 0, row);
-            control.Margin = new Padding(3);
-            layout.Controls.Add(control, 1, row);
-        }
-
-        /// <summary>Aggiunge un controllo su una riga propria, a piena larghezza (usato per il checkbox Direct I/O).</summary>
-        private static void AddFullWidthRow(TableLayoutPanel layout, Control control)
-        {
-            int row = layout.RowCount;
-            layout.RowCount++;
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            control.Margin = new Padding(3, 6, 3, 3);
-            layout.Controls.Add(control, 0, row);
-            layout.SetColumnSpan(control, 2);
         }
     }
 }

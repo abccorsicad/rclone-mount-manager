@@ -14,6 +14,18 @@ namespace RcloneMountManager
         public string Code;        // "it", "en", "de"... (dal nome file)
         public string FileName;    // "lang-it.json"
         public string DisplayName; // nome nella lingua stessa: "Italiano", "English", "Deutsch"...
+
+        /// <summary>
+        /// DisplayName e' un campo, non una proprieta' C#: ListBox.DisplayMember
+        /// (che funziona per riflessione sulle PROPRIETA', non sui campi) non lo
+        /// trova e ricade in silenzio su ToString(), mostrando il nome completo
+        /// della classe invece del nome della lingua. Override esplicito per
+        /// evitarlo, cosi' funziona anche senza impostare DisplayMember.
+        /// </summary>
+        public override string ToString()
+        {
+            return !string.IsNullOrEmpty(DisplayName) ? DisplayName : Code;
+        }
     }
 
     /// <summary>

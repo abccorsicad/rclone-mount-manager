@@ -60,17 +60,20 @@ namespace RcloneMountManager
             }
         }
 
-        /// <summary>Sceglie il dizionario di default giusto in base al codice lingua (usato per creare/completare il file).</summary>
+        /// <summary>
+        /// Dizionario di ripiego incorporato nel programma, usato per creare un
+        /// file lang-&lt;codice&gt;.json che non esiste ancora, o per completare le
+        /// chiavi mancanti in uno gia' esistente (es. dopo un aggiornamento del
+        /// programma che ha aggiunto nuovi testi). Un tempo ogni lingua aveva il
+        /// proprio modulo .cs con questi valori; ora vive tutto nei file
+        /// lang-*.json (l'unica fonte vera per le 7 lingue diverse dall'inglese),
+        /// e resta un solo modulo .cs incorporato — l'inglese, usato anche per le
+        /// finestre del primo avvio prima che una lingua sia stata scelta — come
+        /// ultima rete di sicurezza se anche i file json mancassero del tutto.
+        /// </summary>
         public static Dictionary<string, string> DefaultsFor(string code)
         {
-            if (string.Equals(code, "en", StringComparison.OrdinalIgnoreCase)) return EnglishStrings.Build();
-            if (string.Equals(code, "fr", StringComparison.OrdinalIgnoreCase)) return FrenchStrings.Build();
-            if (string.Equals(code, "es", StringComparison.OrdinalIgnoreCase)) return SpanishStrings.Build();
-            if (string.Equals(code, "pt", StringComparison.OrdinalIgnoreCase)) return PortugueseStrings.Build();
-            if (string.Equals(code, "ru", StringComparison.OrdinalIgnoreCase)) return RussianStrings.Build();
-            if (string.Equals(code, "ar", StringComparison.OrdinalIgnoreCase)) return ArabicStrings.Build();
-            if (string.Equals(code, "zh", StringComparison.OrdinalIgnoreCase)) return ChineseStrings.Build();
-            return DefaultStrings.Build(); // italiano: lingua "madre" di questo programma, usata anche come ripiego generico
+            return EnglishStrings.Build();
         }
 
         public static void Save(string path, Dictionary<string, string> strings)

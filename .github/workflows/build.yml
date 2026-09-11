@@ -112,7 +112,8 @@ jobs:
           Copy-Item RcloneMountManager.exe release-package\
           Copy-Item LICENSE.txt release-package\
           Copy-Item lang-*.json release-package\
-          Copy-Item links.json release-package\
+          Copy-Item presets.json release-package\
+          Copy-Item startupDownloadLinks.json release-package\
           Compress-Archive -Path release-package\* -DestinationPath rclone-mount-manager-release.zip
 
       # Sempre allegato come artifact scaricabile dalla pagina della run,

@@ -15,8 +15,9 @@ namespace RcloneMountManager
         public string MountsJsonPath = "mounts.json";
         public string PresetsJsonPath = "presets.json";
         public string RcloneConfigPath = "rclone-mount-manager.conf"; // file di config rclone dedicato a questo programma
-        public string LinksJsonPath = "links.json"; // versioni/URL di download e licenza di rclone e WinFsp
+        public string StartupDownloadLinksJsonPath = "startupDownloadLinks.json"; // URL di download di rclone e WinFsp, se mancano
         public string LanguageCode = "it"; // codice del file lang-<codice>.json in uso
+        public bool FirstRunCompleted = false; // se falso, al prossimo avvio compaiono disclaimer + scelta lingua
 
         private static string SettingsFilePath
         {
@@ -36,8 +37,9 @@ namespace RcloneMountManager
                 if (data.ContainsKey("MountsJsonPath")) s.MountsJsonPath = Convert.ToString(data["MountsJsonPath"]);
                 if (data.ContainsKey("PresetsJsonPath")) s.PresetsJsonPath = Convert.ToString(data["PresetsJsonPath"]);
                 if (data.ContainsKey("RcloneConfigPath")) s.RcloneConfigPath = Convert.ToString(data["RcloneConfigPath"]);
-                if (data.ContainsKey("LinksJsonPath")) s.LinksJsonPath = Convert.ToString(data["LinksJsonPath"]);
+                if (data.ContainsKey("StartupDownloadLinksJsonPath")) s.StartupDownloadLinksJsonPath = Convert.ToString(data["StartupDownloadLinksJsonPath"]);
                 if (data.ContainsKey("LanguageCode")) s.LanguageCode = Convert.ToString(data["LanguageCode"]);
+                if (data.ContainsKey("FirstRunCompleted")) s.FirstRunCompleted = Convert.ToBoolean(data["FirstRunCompleted"]);
                 return s;
             }
             catch
@@ -55,8 +57,9 @@ namespace RcloneMountManager
                 { "MountsJsonPath", MountsJsonPath },
                 { "PresetsJsonPath", PresetsJsonPath },
                 { "RcloneConfigPath", RcloneConfigPath },
-                { "LinksJsonPath", LinksJsonPath },
+                { "StartupDownloadLinksJsonPath", StartupDownloadLinksJsonPath },
                 { "LanguageCode", LanguageCode },
+                { "FirstRunCompleted", FirstRunCompleted },
             };
             File.WriteAllText(SettingsFilePath, serializer.Serialize(data));
         }
@@ -85,12 +88,12 @@ namespace RcloneMountManager
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, RcloneConfigPath);
         }
 
-        /// <summary>Risolve LinksJsonPath in un percorso assoluto rispetto alla cartella del programma.</summary>
-        public string ResolvedLinksJsonPath()
+        /// <summary>Risolve StartupDownloadLinksJsonPath in un percorso assoluto rispetto alla cartella del programma.</summary>
+        public string ResolvedStartupDownloadLinksJsonPath()
         {
-            return Path.IsPathRooted(LinksJsonPath)
-                ? LinksJsonPath
-                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, LinksJsonPath);
+            return Path.IsPathRooted(StartupDownloadLinksJsonPath)
+                ? StartupDownloadLinksJsonPath
+                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, StartupDownloadLinksJsonPath);
         }
     }
 }

@@ -12,7 +12,7 @@ namespace RcloneMountManager
 {
     /// <summary>
     /// Scarica e installa i due componenti richiesti da rclone Mount Manager,
-    /// usando gli URL letti da links.json (mai codificati qui):
+    /// usando gli URL letti da startupDownloadLinks.json (mai codificati qui):
     /// - rclone: zip ufficiale, estratto con TUTTI i suoi file (incluso il
     ///   file di licenza) in una sottocartella del programma.
     /// - WinFsp: installer .msi ufficiale, eseguito in modo NON silenzioso:
@@ -66,7 +66,7 @@ namespace RcloneMountManager
         }
 
         /// <summary>
-        /// Scarica l'installer WinFsp dall'URL indicato in links.json e lo
+        /// Scarica l'installer WinFsp dall'URL indicato in startupDownloadLinks.json e lo
         /// avvia in modo NON silenzioso, aspettando che l'utente completi
         /// l'installazione guidata (dove accetta la licenza).
         /// </summary>
